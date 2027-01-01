@@ -1,26 +1,26 @@
 extends Node
 ## Autoload singleton: InputManager
-## Android Landscape Gravity + Accelerometer tilt steering (zero gyro dependency!),
-## auto orientation handling (SCREEN_LANDSCAPE vs SCREEN_REVERSE_LANDSCAPE),
-## smooth calibration, Invert Tilt toggle, live steering telemetry for HUD needle,
-## and conflict-free multi-touch Split-Screen Throttle (Right / 2x-tap Nitro) & Brake (Left).
+## Snappy Android Landscape Gravity-Angle tilt steering (ZERO gyro fight/drift!).
+## Uses atan2 on portrait hardware Y-axis vs sqrt(x^2 + z^2) so roll angle is accurate
+## regardless of how upright or flat the player holds their phone.
+## 15° wrist tilt -> full ±1.0 steer, 0.02 deadzone, pow(1.15) curve, frame-rate independent smoothing.
 
-signal calibration_completed(neutral_y_norm: float)
+signal calibration_completed(neutral_deg: float)
 
-const GRAVITY_MPS2: float = 9.81
-const FULL_TILT_SIN: float = 0.40 # ~23.6 degrees comfortable wrist tilt -> full +/-1.0 steer
-const LOW_PASS_ALPHA: float = 0.25
+const FULL_TILT_DEG: float = 15.0
 const DOUBLE_TAP_WINDOW_MS: int = 320
-const CALIBRATION_SAMPLE_TARGET: int = 8
+const CALIBRATION_SAMPLE_TARGET: int = 5
+const SMOOTH_RATE: float = 18.0 # 1.0 - exp(-18*dt) ~= 0.26 per 60Hz frame (ultra-responsive!)
 
 var steer_value: float = 0.0
-var raw_tilt_steer: float = 0.0 # Exposed for live HUD steering needle
+var raw_tilt_steer: float = 0.0
 var throttle_value: float = 0.0
 var brake_value: float = 0.0
 var nitro_requested: bool = false
 
-# Gravity / accelerometer tilt state (normalized to G, portrait hardware Y-axis)
-var neutral_y_norm: float = 0.0
+# Gravity tilt calibration state (in degrees)
+var neutral_angle_deg: float = 0.0
+var current_angle_deg: float = 0.0
 var last_sensor_vec: Vector3 = Vector3.ZERO
 var active_sensor_source: String = "none"
 var filtered_steer: float = 0.0
@@ -31,7 +31,7 @@ var _calibration_samples: int = 0
 var _calibration_sum: float = 0.0
 
 # Independent multi-touch tracking by finger index
-var _active_touches: Dictionary = {} # finger_index -> "left" | "right"
+var _active_touches: Dictionary = {}
 var _last_right_tap_ms: int = 0
 var _ui_button_left: bool = false
 var _ui_button_right: bool = false
@@ -43,14 +43,21 @@ func _ready() -> void:
 	sensors_available = (OS.get_name() == "Android" or OS.get_name() == "iOS")
 
 func request_calibration() -> void:
-	_calibration_pending = true
-	_calibration_samples = 0
-	_calibration_sum = 0.0
+	# Instant capture if a valid sensor sample already exists; else average first 5 valid samples.
+	if last_sensor_vec.length_squared() >= 1.0:
+		var orient: int = DisplayServer.screen_get_orientation()
+		neutral_angle_deg = compute_roll_angle_deg(last_sensor_vec, orient)
+		_calibration_pending = false
+		calibration_completed.emit(neutral_angle_deg)
+	else:
+		_calibration_pending = true
+		_calibration_samples = 0
+		_calibration_sum = 0.0
 
-func set_neutral_angle(y_norm: float) -> void:
-	neutral_y_norm = y_norm
+func set_neutral_angle(angle_deg: float) -> void:
+	neutral_angle_deg = angle_deg
 	_calibration_pending = false
-	calibration_completed.emit(neutral_y_norm)
+	calibration_completed.emit(neutral_angle_deg)
 
 func trigger_nitro() -> void:
 	nitro_requested = true
@@ -82,7 +89,6 @@ func reset_touch_state() -> void:
 	nitro_requested = false
 
 func _input(event: InputEvent) -> void:
-	# Always release finger tracking even if the release occurs over a UI control
 	if event is InputEventScreenTouch:
 		var st: InputEventScreenTouch = event as InputEventScreenTouch
 		if not st.pressed:
@@ -91,8 +97,6 @@ func _input(event: InputEvent) -> void:
 		nitro_requested = true
 
 func _unhandled_input(event: InputEvent) -> void:
-	# Using _unhandled_input ensures HUD buttons (Pause, Recalibrate, Nitro, Settings)
-	# consume their own taps and never conflict with split-screen throttle/brake!
 	if GameState.phase != GameConstants.RunPhase.PLAYING:
 		return
 	var vp_width: float = get_viewport().get_visible_rect().size.x
@@ -118,50 +122,53 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _active_touches.has(sd.index):
 			_active_touches[sd.index] = "right" if sd.position.x >= half_x else "left"
 
-## Pure helper: reads gravity-first (accelerometer fallback) sensor vector.
 func _sample_motion_sensor() -> Vector3:
 	var g: Vector3 = Input.get_gravity()
-	if g.length_squared() > 4.0:
+	if g.length_squared() >= 1.0:
 		active_sensor_source = "gravity"
 		return g
 	var a: Vector3 = Input.get_accelerometer()
-	if a.length_squared() > 4.0:
+	if a.length_squared() >= 1.0:
 		active_sensor_source = "accelerometer"
 		return a
 	active_sensor_source = "none"
 	return Vector3.ZERO
 
-## Pure static helper for deterministic unit testing of Android landscape axis mapping.
-## In SCREEN_LANDSCAPE (top of phone on LEFT): hardware +Y points LEFT.
-## Tilting left edge down yields sensor.y < 0 -> steer LEFT (-1.0).
-## Tilting right edge down yields sensor.y > 0 -> steer RIGHT (+1.0).
-## In SCREEN_REVERSE_LANDSCAPE: sign is inverted so left/right steering stays natural.
+## Pure helper: computes exact Android landscape roll angle in degrees using atan2.
+## SCREEN_LANDSCAPE: hardware +Y points LEFT; tilting left edge down yields y < 0 (negative deg -> LEFT).
+## SCREEN_REVERSE_LANDSCAPE: flipped 180°, so Y sign is negated automatically.
+static func compute_roll_angle_deg(sensor_vec: Vector3, orientation: int) -> float:
+	if sensor_vec.length_squared() < 1.0:
+		return 0.0
+	var orient_sign: float = -1.0 if orientation == DisplayServer.SCREEN_REVERSE_LANDSCAPE else 1.0
+	var planar_g: float = maxf(1.5, sqrt(sensor_vec.x * sensor_vec.x + sensor_vec.z * sensor_vec.z))
+	return rad_to_deg(atan2(sensor_vec.y * orient_sign, planar_g))
+
+## Pure helper: maps gravity tilt angle to snappy ±1.0 steering with 15° full deflection,
+## 0.02 deadzone, and responsive sign(x) * pow(|x|, 1.15) curve.
 static func compute_landscape_tilt_steer(
 	sensor_vec: Vector3,
 	orientation: int,
-	neutral_norm_y: float,
+	neutral_deg: float,
 	sensitivity: float,
 	deadzone: float,
 	invert_tilt: bool = false
 ) -> float:
 	if sensor_vec.length_squared() < 1.0:
 		return 0.0
-	var orient_sign: float = -1.0 if orientation == DisplayServer.SCREEN_REVERSE_LANDSCAPE else 1.0
+	var deg: float = compute_roll_angle_deg(sensor_vec, orientation)
 	var inv_sign: float = -1.0 if invert_tilt else 1.0
-	var y_norm: float = clampf(sensor_vec.y / GRAVITY_MPS2, -1.0, 1.0)
-	var delta_norm: float = (y_norm - neutral_norm_y) * orient_sign * inv_sign
-	var raw: float = (delta_norm / FULL_TILT_SIN) * sensitivity
+	var raw: float = ((deg - neutral_deg) / FULL_TILT_DEG) * sensitivity * inv_sign
 	var abs_raw: float = absf(raw)
 	if abs_raw <= deadzone:
 		return 0.0
-	var remapped: float = (abs_raw - deadzone) / maxf(1.0 - deadzone, 0.05)
-	return clampf(remapped * signf(raw), -1.0, 1.0)
+	var norm: float = clampf((abs_raw - deadzone) / maxf(1.0 - deadzone, 0.05), 0.0, 1.0)
+	var curved: float = pow(norm, 1.15)
+	return clampf(curved * signf(raw), -1.0, 1.0)
 
-## Backwards-compatible wrapper used by any legacy callers/tests.
 static func compute_steer_from_tilt(tilt_rad: float, neutral_rad: float, sensitivity: float, deadzone: float) -> float:
-	var fake_vec: Vector3 = Vector3(cos(tilt_rad) * GRAVITY_MPS2, sin(tilt_rad) * GRAVITY_MPS2, 0.0)
-	var neu_y: float = sin(neutral_rad)
-	return compute_landscape_tilt_steer(fake_vec, DisplayServer.SCREEN_LANDSCAPE, neu_y, sensitivity, deadzone, false)
+	var fake_vec: Vector3 = Vector3(cos(tilt_rad) * 9.81, sin(tilt_rad) * 9.81, 0.0)
+	return compute_landscape_tilt_steer(fake_vec, DisplayServer.SCREEN_LANDSCAPE, rad_to_deg(neutral_rad), sensitivity, deadzone, false)
 
 func is_braking() -> bool:
 	return brake_value > 0.15
@@ -179,12 +186,10 @@ func _process(delta: float) -> void:
 
 	var control_mode: int = int(SaveManager.get_setting("control_mode", GameConstants.ControlMode.MOTION_SENSOR))
 	var sensitivity: float = float(SaveManager.get_setting("tilt_sensitivity", 1.25))
-	var deadzone: float = float(SaveManager.get_setting("tilt_deadzone", 0.04))
+	var deadzone: float = float(SaveManager.get_setting("tilt_deadzone", 0.02))
 	var invert_tilt: bool = bool(SaveManager.get_setting("invert_tilt", false))
 
 	var target_steer: float = 0.0
-
-	# Desktop keyboard steering (always works for quick testing)
 	var kb_steer: float = Input.get_axis("steer_left", "steer_right")
 	if absf(kb_steer) > 0.01:
 		target_steer = kb_steer
@@ -192,29 +197,28 @@ func _process(delta: float) -> void:
 	elif control_mode == GameConstants.ControlMode.MOTION_SENSOR and sensors_available:
 		var svec: Vector3 = _sample_motion_sensor()
 		last_sensor_vec = svec
-		if svec.length_squared() > 4.0:
-			var y_norm: float = clampf(svec.y / GRAVITY_MPS2, -1.0, 1.0)
+		if svec.length_squared() >= 1.0:
+			var orient: int = DisplayServer.screen_get_orientation()
+			current_angle_deg = compute_roll_angle_deg(svec, orient)
 			if _calibration_pending:
-				_calibration_sum += y_norm
+				_calibration_sum += current_angle_deg
 				_calibration_samples += 1
 				if _calibration_samples >= CALIBRATION_SAMPLE_TARGET:
-					neutral_y_norm = _calibration_sum / float(_calibration_samples)
+					neutral_angle_deg = _calibration_sum / float(_calibration_samples)
 					_calibration_pending = false
-					calibration_completed.emit(neutral_y_norm)
-			var orient: int = DisplayServer.screen_get_orientation()
-			target_steer = compute_landscape_tilt_steer(svec, orient, neutral_y_norm, sensitivity, deadzone, invert_tilt)
+					calibration_completed.emit(neutral_angle_deg)
+			target_steer = compute_landscape_tilt_steer(svec, orient, neutral_angle_deg, sensitivity, deadzone, invert_tilt)
 			raw_tilt_steer = target_steer
 	else:
-		# On-screen steering buttons fallback
 		var btn_dir: float = (1.0 if _ui_button_right else 0.0) - (1.0 if _ui_button_left else 0.0)
 		target_steer = btn_dir
 		raw_tilt_steer = btn_dir
 
-	# Crisp low-pass smoothing (eliminates hand jitter with zero sluggish lag)
-	filtered_steer = lerpf(filtered_steer, target_steer, LOW_PASS_ALPHA)
+	# Frame-rate independent low-latency smoothing (~0.26 at 60Hz, snappy zero lag)
+	var smooth_alpha: float = clampf(1.0 - exp(-SMOOTH_RATE * maxf(delta, 0.001)), 0.05, 1.0)
+	filtered_steer = lerpf(filtered_steer, target_steer, smooth_alpha)
 	steer_value = filtered_steer
 
-	# Split-screen multi-touch + keyboard throttle/brake
 	var right_held: bool = _ui_touch_throttle or Input.is_action_pressed("throttle")
 	var left_held: bool = _ui_touch_brake or Input.is_action_pressed("brake")
 	for side: Variant in _active_touches.values():
@@ -223,7 +227,5 @@ func _process(delta: float) -> void:
 		elif str(side) == "left":
 			left_held = true
 
-	var target_throttle: float = 1.0 if right_held else 0.0
-	var target_brake: float = 1.0 if left_held else 0.0
-	throttle_value = lerpf(throttle_value, target_throttle, clampf(delta * 12.0, 0.0, 1.0))
-	brake_value = lerpf(brake_value, target_brake, clampf(delta * 14.0, 0.0, 1.0))
+	throttle_value = lerpf(throttle_value, 1.0 if right_held else 0.0, clampf(delta * 14.0, 0.0, 1.0))
+	brake_value = lerpf(brake_value, 1.0 if left_held else 0.0, clampf(delta * 16.0, 0.0, 1.0))

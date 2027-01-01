@@ -1,14 +1,17 @@
 class_name WorldStreamer
 extends Node3D
-## Curved winding river & lake chunk streamer using RiverPath spline + MultiMeshInstance3D
-## GPU-instanced lush green rainforest vegetation + zero-stutter time-sliced object pools.
+## Curved winding river & lake chunk streamer with STRICT river-clearance guards
+## (NO tree, bush, fern, or boulder ever spawns inside half_width + 2.2m of river centerline!)
+## and 3-layer GPU-instanced MultiMeshInstance3D Amazon rainforest wall hiding bare hills.
 
 const POOL_CHUNKS: int = 9
 const POOL_OBSTACLES: int = 44
 const POOL_PICKUPS: int = 72
-const TREES_PER_CHUNK: int = 36
-const FERNS_PER_CHUNK: int = 40
-const BOULDERS_PER_CHUNK: int = 10
+const TREES_PER_CHUNK: int = 52
+const FERNS_PER_CHUNK: int = 56
+const BOULDERS_PER_CHUNK: int = 18
+const BG_WALL_PER_CHUNK: int = 36
+const MIN_BANK_CLEARANCE: float = 2.2
 
 var wave_field: WaveField
 var boat: BoatController
@@ -23,6 +26,7 @@ var _terrain_mat: ShaderMaterial
 var _trunk_mesh: ArrayMesh
 var _canopy_mesh: ArrayMesh
 var _fern_mesh: ArrayMesh
+var _bg_wall_mesh: ArrayMesh
 var _boulder_mesh: SphereMesh
 var _pending_queue: Array[Dictionary] = []
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -39,9 +43,10 @@ func setup(wf: WaveField, boat_ref: BoatController) -> void:
 	_trunk_mesh = ProceduralMeshFactory.build_tree_trunk_mesh()
 	_canopy_mesh = ProceduralMeshFactory.build_canopy_cluster_mesh()
 	_fern_mesh = ProceduralMeshFactory.build_fern_bush_mesh()
+	_bg_wall_mesh = ProceduralMeshFactory.build_bg_forest_wall_mesh()
 	_boulder_mesh = SphereMesh.new()
-	_boulder_mesh.radius = 1.65
-	_boulder_mesh.height = 2.4
+	_boulder_mesh.radius = 1.55
+	_boulder_mesh.height = 2.1
 	_boulder_mesh.radial_segments = 8
 	_boulder_mesh.rings = 5
 
@@ -81,6 +86,7 @@ func _make_multimesh_node(mesh_res: Mesh, mat: Material, max_count: int, node_na
 func _preallocate_chunks() -> void:
 	var bark_mat: StandardMaterial3D = TextureFactory.get_bark_material()
 	var fol_mat: ShaderMaterial = TextureFactory.get_foliage_material()
+	var bg_fol_mat: ShaderMaterial = TextureFactory.get_bg_foliage_material()
 	var rock_mat: StandardMaterial3D = TextureFactory.get_rock_material()
 
 	for i: int in range(POOL_CHUNKS):
@@ -106,12 +112,13 @@ func _preallocate_chunks() -> void:
 		cd.canopy_mm = _make_multimesh_node(_canopy_mesh, fol_mat, TREES_PER_CHUNK, "CanopiesMM")
 		cd.fern_mm = _make_multimesh_node(_fern_mesh, fol_mat, FERNS_PER_CHUNK, "FernsMM")
 		cd.boulder_mm = _make_multimesh_node(_boulder_mesh, rock_mat, BOULDERS_PER_CHUNK, "BouldersMM")
+		cd.bg_wall_mm = _make_multimesh_node(_bg_wall_mesh, bg_fol_mat, BG_WALL_PER_CHUNK, "BgForestWallMM")
 		cd.root.add_child(cd.trunk_mm)
 		cd.root.add_child(cd.canopy_mm)
 		cd.root.add_child(cd.fern_mm)
 		cd.root.add_child(cd.boulder_mm)
+		cd.root.add_child(cd.bg_wall_mm)
 
-		# Lake temple ruin + lush island + lily pads (shown in wide Rainforest Lake zones!)
 		var temple: Node3D = ProceduralMeshFactory.build_temple_ruin()
 		temple.visible = false
 		cd.root.add_child(temple)
@@ -200,61 +207,113 @@ func _release_chunk_contents(cd: ChunkData) -> void:
 	cd.root.visible = false
 	cd.chunk_index = -1
 
+## Computes a guaranteed river-safe X coordinate strictly outside half_width + 2.2m
+## checking neighboring Z samples (±3.5m) so sharp S-bends never let foliage touch the river!
+func _safe_bank_world_x(wz: float, side: float, extra_offset: float, mode: int, stage_biome: int) -> float:
+	var min_edge: float = maxf(extra_offset, MIN_BANK_CLEARANCE + 0.15)
+	var cx: float = RiverPath.get_river_center_x(wz, mode, stage_biome)
+	var hw: float = RiverPath.get_river_half_width(wz, mode, stage_biome)
+	var safe_x: float = cx + (hw + min_edge) * side
+
+	# Verify neighbor curve envelope (±3.5m) to prevent clipping inside adjacent S-bend apexes
+	for dz: float in [-3.5, 3.5]:
+		var n_cx: float = RiverPath.get_river_center_x(wz + dz, mode, stage_biome)
+		var n_hw: float = RiverPath.get_river_half_width(wz + dz, mode, stage_biome)
+		var req_x: float = n_cx + (n_hw + MIN_BANK_CLEARANCE + 0.15) * side
+		if side > 0.0 and safe_x < req_x:
+			safe_x = req_x
+		elif side < 0.0 and safe_x > req_x:
+			safe_x = req_x
+	return safe_x
+
 func _populate_rainforest_multimesh(cd: ChunkData, mode: int, stage_biome: int, overhang: bool) -> void:
 	var density: float = float(GraphicsManager.get_active_budget()["foliage_density"])
-	var tree_count: int = maxi(10, int(round(float(TREES_PER_CHUNK) * density)))
-	var fern_count: int = maxi(12, int(round(float(FERNS_PER_CHUNK) * density)))
-	var boulder_count: int = maxi(4, int(round(float(BOULDERS_PER_CHUNK) * density)))
+	var tree_count: int = maxi(18, int(round(float(TREES_PER_CHUNK) * density)))
+	var fern_count: int = maxi(20, int(round(float(FERNS_PER_CHUNK) * density)))
+	var boulder_count: int = maxi(6, int(round(float(BOULDERS_PER_CHUNK) * density)))
+	var wall_count: int = maxi(16, int(round(float(BG_WALL_PER_CHUNK) * density)))
 
+	cd.placed_foliage_world_pts.clear()
+
+	# --- Layer 2: Tall wide spreading rainforest canopy trees framing sky ---
 	var tr_mm: MultiMesh = cd.trunk_mm.multimesh
 	var cn_mm: MultiMesh = cd.canopy_mm.multimesh
 	tr_mm.visible_instance_count = tree_count
 	cn_mm.visible_instance_count = tree_count
-
 	for i: int in range(tree_count):
 		var side: float = -1.0 if (i % 2 == 0) else 1.0
 		var tz: float = float(i) / float(maxi(tree_count, 1))
 		var wz: float = lerpf(cd.z_start, cd.z_end, tz)
-		var cx: float = RiverPath.get_river_center_x(wz, mode, stage_biome)
-		var hw: float = RiverPath.get_river_half_width(wz, mode, stage_biome)
-		var row_band: int = (i / 2) % 3 # 0=shoreline overhanging, 1=mid slope, 2=upper ridge
-		var bank_off: float = 2.6 + float(row_band) * 6.2 + _rng.randf_range(-0.6, 2.8)
-		var lx: float = cx + (hw + bank_off) * side
-		var ly: float = 1.0 + float(row_band) * 2.9 + _rng.randf_range(-0.3, 0.7)
+		var row_band: int = (i / 2) % 3
+		var bank_off: float = 4.2 + float(row_band) * 5.2 + _rng.randf_range(0.0, 2.4)
+		var wx: float = _safe_bank_world_x(wz, side, bank_off, mode, stage_biome)
+		var ly: float = 1.6 + float(row_band) * 2.4 + _rng.randf_range(-0.2, 0.5)
 		var lz: float = wz - cd.z_start
-		var sc: float = _rng.randf_range(0.92, 1.48) + float(row_band) * 0.16
-		var lean: float = (-side * 0.16) if (overhang and row_band == 0) else _rng.randf_range(-0.08, 0.08)
-		var basis: Basis = Basis.from_euler(Vector3(_rng.randf_range(-0.06, 0.06), _rng.randf_range(0.0, TAU), lean)).scaled(Vector3.ONE * sc)
-		var xf: Transform3D = Transform3D(basis, Vector3(lx, ly, lz))
+		var sc: float = _rng.randf_range(1.05, 1.55) + float(row_band) * 0.14
+		var lean: float = (-side * 0.12) if (overhang and row_band == 0) else _rng.randf_range(-0.07, 0.07)
+		var basis: Basis = Basis.from_euler(Vector3(_rng.randf_range(-0.05, 0.05), _rng.randf_range(0.0, TAU), lean)).scaled(Vector3.ONE * sc)
+		var xf: Transform3D = Transform3D(basis, Vector3(wx, ly, lz))
 		tr_mm.set_instance_transform(i, xf)
 		cn_mm.set_instance_transform(i, xf)
+		cd.placed_foliage_world_pts.append(Vector3(wx, ly, wz))
 
+	# --- Layer 1: Dense shoreline tropical ferns, bushes & low palms ---
 	var f_mm: MultiMesh = cd.fern_mm.multimesh
 	f_mm.visible_instance_count = fern_count
 	for f: int in range(fern_count):
 		var side: float = -1.0 if (f % 2 == 0) else 1.0
-		var tz: float = _rng.randf()
-		var wz: float = lerpf(cd.z_start, cd.z_end, tz)
-		var cx: float = RiverPath.get_river_center_x(wz, mode, stage_biome)
-		var hw: float = RiverPath.get_river_half_width(wz, mode, stage_biome)
-		var bank_off: float = _rng.randf_range(1.2, 14.0)
-		var ly: float = 0.5 + bank_off * 0.44
-		var sc: float = _rng.randf_range(0.75, 1.55)
+		var wz: float = lerpf(cd.z_start, cd.z_end, _rng.randf())
+		var bank_off: float = _rng.randf_range(2.5, 11.5)
+		var wx: float = _safe_bank_world_x(wz, side, bank_off, mode, stage_biome)
+		var ly: float = 0.65 + (bank_off - 2.5) * 0.42
+		var sc: float = _rng.randf_range(0.95, 1.85)
 		var b: Basis = Basis.from_euler(Vector3(0.0, _rng.randf_range(0.0, TAU), 0.0)).scaled(Vector3.ONE * sc)
-		f_mm.set_instance_transform(f, Transform3D(b, Vector3(cx + (hw + bank_off) * side, ly, wz - cd.z_start)))
+		f_mm.set_instance_transform(f, Transform3D(b, Vector3(wx, ly, wz - cd.z_start)))
+		cd.placed_foliage_world_pts.append(Vector3(wx, ly, wz))
 
+	# --- Shoreline mossy wet boulders (STRICTLY outside river channel!) ---
 	var b_mm: MultiMesh = cd.boulder_mm.multimesh
 	b_mm.visible_instance_count = boulder_count
 	for r: int in range(boulder_count):
 		var side: float = -1.0 if (r % 2 == 0) else 1.0
-		var tz: float = _rng.randf()
-		var wz: float = lerpf(cd.z_start, cd.z_end, tz)
-		var cx: float = RiverPath.get_river_center_x(wz, mode, stage_biome)
-		var hw: float = RiverPath.get_river_half_width(wz, mode, stage_biome)
-		var bank_off: float = _rng.randf_range(-0.6, 2.2)
-		var sc_v: Vector3 = Vector3(_rng.randf_range(0.8, 1.8), _rng.randf_range(0.55, 1.15), _rng.randf_range(0.8, 1.7))
+		var wz: float = lerpf(cd.z_start, cd.z_end, _rng.randf())
+		var bank_off: float = _rng.randf_range(2.4, 4.4)
+		var wx: float = _safe_bank_world_x(wz, side, bank_off, mode, stage_biome)
+		var sc_v: Vector3 = Vector3(_rng.randf_range(0.9, 1.8), _rng.randf_range(0.55, 1.05), _rng.randf_range(0.9, 1.7))
 		var b: Basis = Basis.from_euler(Vector3(0.0, _rng.randf_range(0.0, TAU), 0.0)).scaled(sc_v)
-		b_mm.set_instance_transform(r, Transform3D(b, Vector3(cx + (hw + bank_off) * side, 0.2, wz - cd.z_start)))
+		b_mm.set_instance_transform(r, Transform3D(b, Vector3(wx, 0.35, wz - cd.z_start)))
+		cd.placed_foliage_world_pts.append(Vector3(wx, 0.35, wz))
+
+	# --- Layer 3: Towering dark-green background forest wall (hides ALL bare hills!) ---
+	var w_mm: MultiMesh = cd.bg_wall_mm.multimesh
+	w_mm.visible_instance_count = wall_count
+	for w: int in range(wall_count):
+		var side: float = -1.0 if (w % 2 == 0) else 1.0
+		var tz: float = float(w) / float(maxi(wall_count, 1))
+		var wz: float = lerpf(cd.z_start, cd.z_end, tz)
+		var bank_off: float = _rng.randf_range(12.5, 26.0)
+		var wx: float = _safe_bank_world_x(wz, side, bank_off, mode, stage_biome)
+		var ly: float = 3.2 + (bank_off - 12.5) * 0.36
+		var sc: float = _rng.randf_range(1.15, 1.85)
+		var b: Basis = Basis.from_euler(Vector3(0.0, _rng.randf_range(0.0, TAU), 0.0)).scaled(Vector3.ONE * sc)
+		w_mm.set_instance_transform(w, Transform3D(b, Vector3(wx, ly, wz - cd.z_start)))
+		cd.placed_foliage_world_pts.append(Vector3(wx, ly, wz))
+
+## Diagnostic verifier invoked by TestScene.tscn: returns count of bank-foliage/boulder
+## instances violating the strict (river_half_width + 2.2m) clearance rule.
+## Uses placed_foliage_world_pts because Godot's headless dummy renderer does not store
+## MultiMesh GPU readback buffers (get_instance_transform returns zero in dummy mode).
+func count_foliage_inside_river() -> int:
+	var violations: int = 0
+	var mode: int = GameState.mode
+	var stage_biome: int = _get_stage_biome()
+	for cd: ChunkData in _active_chunks:
+		for pt: Vector3 in cd.placed_foliage_world_pts:
+			var cx: float = RiverPath.get_river_center_x(pt.z, mode, stage_biome)
+			var hw: float = RiverPath.get_river_half_width(pt.z, mode, stage_biome)
+			if absf(pt.x - cx) < (hw + MIN_BANK_CLEARANCE):
+				violations += 1
+	return violations
 
 func _spawn_next_chunk(time_sliced: bool = true) -> void:
 	var idx: int = _next_chunk_index
@@ -272,7 +331,6 @@ func _spawn_next_chunk(time_sliced: bool = true) -> void:
 	var b_params: Dictionary = BiomeManager.get_biome_params(cd.biome)
 	cd.half_width = RiverPath.get_river_half_width(cd.z_center, mode, stage_biome)
 
-	# Build seamless curved river ribbon + left/right sculpted mossy cliffs matching RiverPath!
 	var seg_x: int = 14 if GraphicsManager.current_tier >= GameConstants.GraphicsTier.HIGH else 10
 	var seg_z: int = 18 if GraphicsManager.current_tier >= GameConstants.GraphicsTier.HIGH else 12
 	cd.water_mesh.mesh = ProceduralMeshFactory.build_curved_water_mesh(cd.z_start, cd.z_end, seg_x, seg_z, mode, stage_biome)
@@ -283,7 +341,6 @@ func _spawn_next_chunk(time_sliced: bool = true) -> void:
 
 	_populate_rainforest_multimesh(cd, mode, stage_biome, bool(b_params["canopy_overhang"]))
 
-	# Lake temples, lush center islands & lily pads positioned relative to curved centerline!
 	var is_lake: bool = RiverPath.is_island_zone(cd.z_center, mode, stage_biome)
 	var cx_mid: float = RiverPath.get_river_center_x(cd.z_center, mode, stage_biome)
 	var hw_mid: float = RiverPath.get_river_half_width(cd.z_center, mode, stage_biome)
@@ -304,11 +361,9 @@ func _spawn_next_chunk(time_sliced: bool = true) -> void:
 
 	_active_chunks.append(cd)
 
-	# Keep chunk 0 clean for an exhilarating opening sightline into the curving rainforest!
 	if idx == 0:
 		return
 
-	# Spawn hazards strictly relative to RiverPath.get_river_center_x(oz) & half-width!
 	var obs_count: int = mini(5, 2 + (idx / 4))
 	for j: int in range(obs_count):
 		var otype: int = _pick_obstacle_type(cd.biome, idx, j)
@@ -325,14 +380,13 @@ func _spawn_next_chunk(time_sliced: bool = true) -> void:
 			"center_x": rcx, "hw": rhw, "yaw": yaw, "seed": _rng.randf() * 10.0
 		}, time_sliced)
 
-	# Curved ribbon of spinning gold coins following the S-bend centerline!
 	var lane_off: float = _rng.randf_range(-5.5, 5.5)
 	for c: int in range(5):
 		var cz: float = lerpf(cd.z_start - 16.0, cd.z_end + 16.0, float(c) / 4.0)
 		var ccx: float = RiverPath.get_river_center_x(cz, mode, stage_biome)
 		var chw: float = RiverPath.get_river_half_width(cz, mode, stage_biome)
 		var cx: float = ccx + clampf(lane_off + sin(float(c) * 0.7) * 2.2, -(chw - 4.5), chw - 4.5)
-		_queue_or_spawn({"kind": "pickup", "chunk": cd, "type": GameConstants.PickupType.COIN, "pos": Vector3(cx, 1.0, cz), "phase": float(c) * 0.45}, time_sliced)
+		_queue_or_spawn({"kind": "pickup", "chunk": cd, "type": GameConstants.PickupType.COIN, "pos": Vector3(cx, 0.95, cz), "phase": float(c) * 0.45}, time_sliced)
 
 	if idx % 2 == 1:
 		var p_roll: float = _rng.randf()
@@ -344,7 +398,7 @@ func _spawn_next_chunk(time_sliced: bool = true) -> void:
 		var pcx: float = RiverPath.get_river_center_x(pz, mode, stage_biome)
 		var phw: float = RiverPath.get_river_half_width(pz, mode, stage_biome)
 		var px: float = pcx + _rng.randf_range(-(phw - 5.5), phw - 5.5)
-		_queue_or_spawn({"kind": "pickup", "chunk": cd, "type": ptype, "pos": Vector3(px, 1.15, pz), "phase": _rng.randf() * 4.0}, time_sliced)
+		_queue_or_spawn({"kind": "pickup", "chunk": cd, "type": ptype, "pos": Vector3(px, 1.1, pz), "phase": _rng.randf() * 4.0}, time_sliced)
 
 	if GameState.mode == GameConstants.GameMode.EXPEDITION and idx % 3 == 1:
 		var rz: float = cd.z_center - 4.0

@@ -1,8 +1,7 @@
 class_name BoatController
 extends RigidBody3D
-## GTA-style hydrodynamic boat controller riding the winding RiverPath S-bends!
-## Features 6-point Gerstner buoyancy, curve-aligned steering & yaw, elastic sliding bank
-## collision with spray feedback, banking turns, weight transfer, nitro, brakes, and shield.
+## Snappy GTA-style hydrodynamic boat controller riding the winding RiverPath S-bends!
+## High lateral keel grip, crisp steering torque/banking, elastic sliding bank collision.
 
 signal splashed(world_pos: Vector3, intensity: float)
 signal jumped(world_pos: Vector3)
@@ -46,8 +45,8 @@ func _ready() -> void:
 	collision_mask = GameConstants.LAYER_OBSTACLE | GameConstants.LAYER_RAMP | GameConstants.LAYER_WORLD
 	mass = 240.0
 	gravity_scale = 1.0
-	linear_damp = 0.35
-	angular_damp = 1.8
+	linear_damp = 0.30
+	angular_damp = 1.6
 	continuous_cd = true
 	contact_monitor = true
 	max_contacts_reported = 4
@@ -123,9 +122,9 @@ func reset_for_run(start_pos: Vector3) -> void:
 	var sx: float = RiverPath.get_river_center_x(start_pos.z, GameState.mode, _get_stage_biome())
 	global_position = Vector3(sx, start_pos.y, start_pos.z)
 	rotation = Vector3(0.0, RiverPath.get_river_yaw(start_pos.z, GameState.mode, _get_stage_biome()), 0.0)
-	linear_velocity = Vector3(0.0, 0.0, -8.5)
+	linear_velocity = Vector3(0.0, 0.0, -9.0)
 	angular_velocity = Vector3.ZERO
-	forward_speed = 8.5
+	forward_speed = 9.0
 	airborne_time = 0.0
 	was_airborne = false
 	invuln_timer = 1.2
@@ -200,7 +199,6 @@ func _physics_process(delta: float) -> void:
 	current_river_half_width = r_hw
 
 	if autopilot_enabled:
-		# Smoothly carve along the winding S-bend for the live Main Menu showcase
 		var target_err: float = (r_cx - global_position.x) * 0.14
 		current_steer = clampf(target_err + sin(wave_field.wave_time * 0.65) * 0.18, -0.55, 0.55)
 		current_throttle = 0.62
@@ -236,7 +234,6 @@ func _physics_process(delta: float) -> void:
 	forward_speed = v_fwd
 
 	if in_water:
-		# Mild river current along the winding tangent
 		apply_central_force((r_tan * (wave_field.current_speed * 0.35) - Vector3(linear_velocity.x, 0.0, linear_velocity.z) * 0.14) * mass)
 		if whirlpool_pull.length_squared() > 0.01:
 			apply_central_force(whirlpool_pull * mass)
@@ -244,59 +241,58 @@ func _physics_process(delta: float) -> void:
 
 		var eff_throttle: float = current_throttle
 		if GameState.phase == GameConstants.RunPhase.PLAYING and current_brake <= 0.05 and eff_throttle < 0.25 and not autopilot_enabled:
-			eff_throttle = 0.26
+			eff_throttle = 0.28
 		if nitro_active:
 			eff_throttle = 1.0
 
 		if eff_throttle > 0.01 and v_fwd < speed_cap:
 			var speed_ratio: float = clampf(v_fwd / maxf(speed_cap, 1.0), 0.0, 1.0)
-			apply_central_force(r_tan * (accel_val * eff_throttle * (1.06 - speed_ratio * 0.36) * mass))
+			apply_central_force(r_tan * (accel_val * eff_throttle * (1.06 - speed_ratio * 0.34) * mass))
 			if not nitro_active and GameState.phase == GameConstants.RunPhase.PLAYING and speed_ratio > 0.55:
 				GameState.add_nitro(dt * 4.5)
 
 		if current_brake > 0.05:
 			if v_fwd > 2.0:
-				apply_central_force(-r_tan * (acceleration * 1.48 * current_brake * mass))
+				apply_central_force(-r_tan * (acceleration * 1.52 * current_brake * mass))
 				HapticManager.pulse_brake()
 			elif v_fwd > -7.5:
 				apply_central_force(-r_tan * (acceleration * 0.55 * current_brake * mass))
 
-		# Responsive river-relative lateral steering (Left = -1 toward -r_right, Right = +1 toward +r_right)
-		var steer_authority: float = clampf(0.50 + absf(v_fwd) / 14.0, 0.50, 1.40)
-		var lateral_target: float = current_steer * (17.5 * handling * steer_authority)
-		apply_central_force(r_right * ((lateral_target - v_lat) * (5.2 * handling) * mass))
+		# High lateral keel grip & crisp carving velocity so the boat responds instantaneously to tilts!
+		var steer_authority: float = clampf(0.68 + absf(v_fwd) / 14.0, 0.68, 1.48)
+		var lateral_target: float = current_steer * (22.5 * handling * steer_authority)
+		apply_central_force(r_right * ((lateral_target - v_lat) * (7.2 * handling) * mass))
 
 		if v_fwd > 22.0 and buoyancy.avg_water_height > 0.30 and global_position.y > buoyancy.avg_water_height - 0.15:
-			apply_central_force(Vector3.UP * (mass * 4.0))
+			apply_central_force(Vector3.UP * (mass * 3.8))
 	else:
-		apply_central_force(r_right * (current_steer * 4.8 * mass))
+		apply_central_force(r_right * (current_steer * 6.5 * mass))
 
-	# Smooth visual hull banking & pitch weight transfer
-	var bank_target: float = clampf(-current_steer * 0.36 * clampf(absf(v_fwd) / 18.0, 0.25, 1.0), -0.45, 0.45)
-	var pitch_target: float = clampf((current_throttle * 0.09 - current_brake * 0.095) + (0.09 if nitro_active else 0.0), -0.14, 0.18)
-	_bob_bank = lerpf(_bob_bank, bank_target, clampf(dt * 8.5, 0.0, 1.0))
-	_pitch_transfer = lerpf(_pitch_transfer, pitch_target, clampf(dt * 6.5, 0.0, 1.0))
+	# Crisp aggressive hull banking & weight transfer into turns
+	var bank_target: float = clampf(-current_steer * 0.44 * clampf(absf(v_fwd) / 15.0, 0.32, 1.0), -0.52, 0.52)
+	var pitch_target: float = clampf((current_throttle * 0.095 - current_brake * 0.10) + (0.095 if nitro_active else 0.0), -0.15, 0.19)
+	_bob_bank = lerpf(_bob_bank, bank_target, clampf(dt * 12.0, 0.0, 1.0))
+	_pitch_transfer = lerpf(_pitch_transfer, pitch_target, clampf(dt * 7.5, 0.0, 1.0))
 
-	# Align boat yaw naturally with upcoming river curve + crisp turn lead!
+	# Strong turn yaw torque leading into player steering without fighting the turn
 	var river_yaw: float = RiverPath.get_river_yaw(global_position.z, GameState.mode, stage_biome)
-	var desired_yaw: float = river_yaw + clampf(-current_steer * 0.30, -0.38, 0.38)
+	var desired_yaw: float = river_yaw + clampf(-current_steer * 0.38, -0.46, 0.46)
 	var yaw_err: float = wrapf(desired_yaw - rotation.y, -PI, PI)
-	apply_torque(Vector3(0.0, yaw_err * mass * 9.5 - angular_velocity.y * mass * 2.4, 0.0))
+	apply_torque(Vector3(0.0, yaw_err * mass * 14.5 - angular_velocity.y * mass * 2.2, 0.0))
 
 	if hull_mesh_root != null:
 		hull_mesh_root.rotation.z = _bob_bank
 		hull_mesh_root.rotation.x = _pitch_transfer
 
-	# Smooth elastic/sliding bank collision hugging curved RiverPath!
+	# Elastic sliding bank collision strictly inside curved banks
 	var offset_from_center: float = global_position.x - r_cx
 	var max_offset: float = maxf(r_hw - bank_clamp_margin, 4.0)
 	if absf(offset_from_center) > max_offset:
 		var sign_x: float = signf(offset_from_center)
 		global_position.x = r_cx + sign_x * max_offset
-		# Slide smoothly along the curving bank instead of dead-stopping
 		var lat_vel: float = linear_velocity.dot(r_right)
 		if lat_vel * sign_x > 0.0:
-			linear_velocity -= r_right * (lat_vel * 1.32)
+			linear_velocity -= r_right * (lat_vel * 1.30)
 		var now_ms: int = Time.get_ticks_msec()
 		if in_water and now_ms - _last_bank_splash_ms > 220:
 			_last_bank_splash_ms = now_ms

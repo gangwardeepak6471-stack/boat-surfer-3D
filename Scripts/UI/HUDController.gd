@@ -1,15 +1,21 @@
 class_name HUDController
 extends Control
-## Clean corner-anchored landscape HUD keeping the center winding river view 100% open.
-## Top-Left: Distance, Biome, compact Hull bar
-## Top-Right: Coins, (Relics / FPS), Pause
-## Bottom-Left: Subtle Brake indicator, one-tap Recalibrate Tilt button (+ optional Touch buttons)
-## Bottom-Center: Ultra-slim live tilt-steering needle/bar
-## Bottom-Right: Speed (km/h), Nitro bar, Boost button
-## Zero-GC cached string formatting: labels mutate ONLY when integer values change.
+## Strictly corner-anchored landscape HUD verified for 16:9 and wide 20:9 (2400x1080) Android displays.
+## Top-Left (0,0): Distance, Biome, compact Hull bar
+## Top-Right (1,0): Coins, (Relics / FPS), Pause (||)
+## Bottom-Left (0,1): BRAKE indicator + one-tap CALIBRATE button (+ optional touch arrows)
+## Bottom-Center (0.5,1): Slim live TILT PHONE TO STEER needle bar
+## Bottom-Right (1,1): Speed (km/h), Nitro bar, glowing BOOST button
+## Zero-GC cached string updates: labels mutate ONLY when integer values change.
 
 signal pause_pressed
 signal nitro_button_pressed
+
+var _tl_panel: PanelContainer
+var _tr_box: HBoxContainer
+var _bl_box: HBoxContainer
+var _bc_box: VBoxContainer
+var _br_panel: PanelContainer
 
 var _speed_lbl: Label
 var _dist_lbl: Label
@@ -31,6 +37,7 @@ var _touch_btns_box: HBoxContainer
 var _steer_track: Panel
 var _steer_needle: ColorRect
 var _margin: MarginContainer
+var _safe_area: Control
 
 # Cached primitives to avoid per-frame string allocations
 var _last_speed_int: int = -1
@@ -50,219 +57,283 @@ var _shader_t: float = 0.0
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	_set_full_rect(self)
 	_build_hud()
+	if get_viewport() != null:
+		get_viewport().size_changed.connect(_on_viewport_resized)
 	GameState.near_miss_triggered.connect(_on_near_miss)
 	InputManager.calibration_completed.connect(_on_calibrated)
 	refresh_control_visibility()
 
+func _set_full_rect(c: Control) -> void:
+	c.anchor_left = 0.0
+	c.anchor_top = 0.0
+	c.anchor_right = 1.0
+	c.anchor_bottom = 1.0
+	c.offset_left = 0.0
+	c.offset_top = 0.0
+	c.offset_right = 0.0
+	c.offset_bottom = 0.0
+
+func _on_viewport_resized() -> void:
+	if _margin != null:
+		UIManager.apply_safe_area_margins(_margin, 14)
+
 func _build_hud() -> void:
-	# Screen-edge water droplet overlay
+	# Screen-edge water droplet overlay filling full viewport
 	_droplet_rect = ColorRect.new()
 	_droplet_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_droplet_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_droplet_mat = ShaderMaterial.new()
 	_droplet_mat.shader = load("res://Shaders/screen_droplets.gdshader") as Shader
 	_droplet_rect.material = _droplet_mat
 	add_child(_droplet_rect)
+	_set_full_rect(_droplet_rect)
 
+	# Full-rect SafeArea container (explicitly anchored AFTER add_child!)
 	_margin = MarginContainer.new()
 	_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(_margin)
+	_set_full_rect(_margin)
 	UIManager.apply_safe_area_margins(_margin, 14)
 
-	var root_vb: VBoxContainer = VBoxContainer.new()
-	root_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_margin.add_child(root_vb)
+	_safe_area = Control.new()
+	_safe_area.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_safe_area.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_safe_area.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_margin.add_child(_safe_area)
 
-	# --- TOP BAR (Left: Dist/Biome/Hull | Right: Coins/Relics/FPS/Pause) ---
-	var top_hb: HBoxContainer = HBoxContainer.new()
-	top_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top_hb.add_theme_constant_override("separation", 10)
-	root_vb.add_child(top_hb)
+	# --- 1) TOP-LEFT (anchor 0, 0): Distance + Biome + Hull bar ---
+	_tl_panel = PanelContainer.new()
+	_tl_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tl_panel.add_theme_stylebox_override("panel", UIManager.make_panel_style(Color(0.03, 0.11, 0.11, 0.72), Color(0.24, 0.76, 0.62, 0.45), 12, 1))
+	_safe_area.add_child(_tl_panel)
+	_tl_panel.anchor_left = 0.0
+	_tl_panel.anchor_top = 0.0
+	_tl_panel.anchor_right = 0.0
+	_tl_panel.anchor_bottom = 0.0
+	_tl_panel.grow_horizontal = Control.GROW_DIRECTION_END
+	_tl_panel.grow_vertical = Control.GROW_DIRECTION_END
+	_tl_panel.position = Vector2.ZERO
 
-	var tl_panel: PanelContainer = PanelContainer.new()
-	tl_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tl_panel.add_theme_stylebox_override("panel", UIManager.make_panel_style(Color(0.02, 0.12, 0.13, 0.72), Color(0.18, 0.88, 0.82, 0.45), 12, 1))
-	top_hb.add_child(tl_panel)
 	var tl_vb: VBoxContainer = VBoxContainer.new()
-	tl_vb.add_theme_constant_override("separation", 2)
-	tl_panel.add_child(tl_vb)
+	tl_vb.add_theme_constant_override("separation", 3)
+	_tl_panel.add_child(tl_vb)
 	var tl_row: HBoxContainer = HBoxContainer.new()
 	tl_row.add_theme_constant_override("separation", 10)
 	tl_vb.add_child(tl_row)
-	_dist_lbl = UIManager.make_label("0 m", 22, Color.WHITE)
+	_dist_lbl = UIManager.make_label("0 m", 24, Color.WHITE)
 	tl_row.add_child(_dist_lbl)
-	_biome_lbl = UIManager.make_label("Jungle Tributary", 12, UIManager.COL_TEAL)
+	_biome_lbl = UIManager.make_label("JUNGLE TRIBUTARY", 12, UIManager.COL_TEAL)
 	tl_row.add_child(_biome_lbl)
 	_hull_bar = ProgressBar.new()
-	_hull_bar.custom_minimum_size = Vector2(140, 10)
+	_hull_bar.custom_minimum_size = Vector2(150, 10)
 	_hull_bar.show_percentage = false
 	tl_vb.add_child(_hull_bar)
 
-	var top_sp: Control = Control.new()
-	top_sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top_hb.add_child(top_sp)
+	# --- 2) TOP-RIGHT (anchor 1, 0): Coins + Relics/FPS + Pause (||) ---
+	_tr_box = HBoxContainer.new()
+	_tr_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tr_box.add_theme_constant_override("separation", 8)
+	_safe_area.add_child(_tr_box)
+	_tr_box.anchor_left = 1.0
+	_tr_box.anchor_top = 0.0
+	_tr_box.anchor_right = 1.0
+	_tr_box.anchor_bottom = 0.0
+	_tr_box.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_tr_box.grow_vertical = Control.GROW_DIRECTION_END
+	_tr_box.offset_right = 0.0
+	_tr_box.offset_top = 0.0
 
 	var tr_panel: PanelContainer = PanelContainer.new()
 	tr_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tr_panel.add_theme_stylebox_override("panel", UIManager.make_panel_style(Color(0.02, 0.12, 0.13, 0.72), Color(0.98, 0.78, 0.22, 0.50), 12, 1))
-	top_hb.add_child(tr_panel)
+	tr_panel.add_theme_stylebox_override("panel", UIManager.make_panel_style(Color(0.03, 0.11, 0.11, 0.74), Color(0.98, 0.78, 0.22, 0.55), 12, 1))
+	_tr_box.add_child(tr_panel)
 	var tr_hb: HBoxContainer = HBoxContainer.new()
 	tr_hb.add_theme_constant_override("separation", 12)
 	tr_panel.add_child(tr_hb)
-	_coins_lbl = UIManager.make_label("0 COINS", 18, UIManager.COL_GOLD)
+	_coins_lbl = UIManager.make_label("0 COINS", 20, UIManager.COL_GOLD)
 	tr_hb.add_child(_coins_lbl)
 	_relics_lbl = UIManager.make_label("0/0 RELICS", 15, UIManager.COL_TEAL)
 	_relics_lbl.visible = false
 	tr_hb.add_child(_relics_lbl)
-	_fps_lbl = UIManager.make_label("60 FPS", 13, Color(0.55, 1.0, 0.65))
+	_fps_lbl = UIManager.make_label("60 FPS", 13, Color(0.65, 1.0, 0.72))
 	tr_hb.add_child(_fps_lbl)
 
 	var pause_btn: Button = Button.new()
 	pause_btn.text = "||"
-	pause_btn.custom_minimum_size = Vector2(48, 44)
-	UIManager.style_button(pause_btn, Color(0.04, 0.20, 0.22, 0.88), Color.WHITE, 18)
+	pause_btn.custom_minimum_size = Vector2(52, 48)
+	UIManager.style_button(pause_btn, Color(0.06, 0.18, 0.20, 0.88), Color.WHITE, 18)
 	pause_btn.pressed.connect(func() -> void: pause_pressed.emit())
-	top_hb.add_child(pause_btn)
+	_tr_box.add_child(pause_btn)
 
-	# --- Transient top-center stunt/buff readout (invisible when idle so view stays wide open) ---
+	# --- Transient TOP-CENTER stunt/buff banner ---
+	var tc_vb: VBoxContainer = VBoxContainer.new()
+	tc_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_safe_area.add_child(tc_vb)
+	tc_vb.anchor_left = 0.5
+	tc_vb.anchor_top = 0.0
+	tc_vb.anchor_right = 0.5
+	tc_vb.anchor_bottom = 0.0
+	tc_vb.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	tc_vb.grow_vertical = Control.GROW_DIRECTION_END
+	tc_vb.offset_top = 8.0
 	_buff_lbl = UIManager.make_label("", 15, UIManager.COL_TEAL)
 	_buff_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	root_vb.add_child(_buff_lbl)
-
+	tc_vb.add_child(_buff_lbl)
 	_combo_lbl = UIManager.make_label("", 26, UIManager.COL_GOLD)
 	_combo_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_combo_lbl.visible = false
-	root_vb.add_child(_combo_lbl)
+	tc_vb.add_child(_combo_lbl)
 
-	var center_gap: Control = Control.new()
-	center_gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	center_gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	root_vb.add_child(center_gap)
+	# --- 3) BOTTOM-LEFT (anchor 0, 1): BRAKE + CALIBRATE (+ optional touch buttons) ---
+	var bl_outer: VBoxContainer = VBoxContainer.new()
+	bl_outer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bl_outer.add_theme_constant_override("separation", 8)
+	_safe_area.add_child(bl_outer)
+	bl_outer.anchor_left = 0.0
+	bl_outer.anchor_top = 1.0
+	bl_outer.anchor_right = 0.0
+	bl_outer.anchor_bottom = 1.0
+	bl_outer.grow_horizontal = Control.GROW_DIRECTION_END
+	bl_outer.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	bl_outer.offset_left = 0.0
+	bl_outer.offset_bottom = 0.0
 
-	# Optional on-screen steering buttons (visible only in Touch Buttons mode)
 	_touch_btns_box = HBoxContainer.new()
 	_touch_btns_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_touch_btns_box.add_theme_constant_override("separation", 12)
-	root_vb.add_child(_touch_btns_box)
-
+	_touch_btns_box.add_theme_constant_override("separation", 10)
+	bl_outer.add_child(_touch_btns_box)
 	var btn_l: Button = Button.new()
 	btn_l.text = "<"
-	btn_l.custom_minimum_size = Vector2(82, 62)
-	UIManager.style_button(btn_l, Color(0.04, 0.24, 0.26, 0.72), Color.WHITE, 26)
+	btn_l.custom_minimum_size = Vector2(76, 56)
+	UIManager.style_button(btn_l, Color(0.05, 0.22, 0.24, 0.78), Color.WHITE, 24)
 	btn_l.button_down.connect(func() -> void: InputManager.set_virtual_steer_left(true))
 	btn_l.button_up.connect(func() -> void: InputManager.set_virtual_steer_left(false))
 	_touch_btns_box.add_child(btn_l)
-
 	var btn_r: Button = Button.new()
 	btn_r.text = ">"
-	btn_r.custom_minimum_size = Vector2(82, 62)
-	UIManager.style_button(btn_r, Color(0.04, 0.24, 0.26, 0.72), Color.WHITE, 26)
+	btn_r.custom_minimum_size = Vector2(76, 56)
+	UIManager.style_button(btn_r, Color(0.05, 0.22, 0.24, 0.78), Color.WHITE, 24)
 	btn_r.button_down.connect(func() -> void: InputManager.set_virtual_steer_right(true))
 	btn_r.button_up.connect(func() -> void: InputManager.set_virtual_steer_right(false))
 	_touch_btns_box.add_child(btn_r)
 
-	# --- BOTTOM BAR (Left: Brake + Recalibrate | Center: Slim Tilt Needle | Right: Speed + Nitro) ---
-	var bot_hb: HBoxContainer = HBoxContainer.new()
-	bot_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bot_hb.alignment = BoxContainer.ALIGNMENT_CENTER
-	bot_hb.add_theme_constant_override("separation", 14)
-	root_vb.add_child(bot_hb)
-
-	# Bottom-Left corner
-	var bl_hb: HBoxContainer = HBoxContainer.new()
-	bl_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bl_hb.add_theme_constant_override("separation", 8)
-	bot_hb.add_child(bl_hb)
+	_bl_box = HBoxContainer.new()
+	_bl_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bl_box.add_theme_constant_override("separation", 10)
+	bl_outer.add_child(_bl_box)
 
 	_brake_badge = PanelContainer.new()
 	_brake_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_brake_badge.add_theme_stylebox_override("panel", UIManager.make_panel_style(Color(0.08, 0.14, 0.16, 0.62), Color(0.98, 0.40, 0.24, 0.35), 10, 1))
-	bl_hb.add_child(_brake_badge)
-	_brake_lbl = UIManager.make_label("BRAKE", 12, Color(0.86, 0.92, 0.92, 0.72))
+	_brake_badge.custom_minimum_size = Vector2(96, 50)
+	_brake_badge.add_theme_stylebox_override("panel", UIManager.make_panel_style(Color(0.06, 0.14, 0.16, 0.78), Color(0.75, 0.85, 0.86, 0.35), 12, 1))
+	_bl_box.add_child(_brake_badge)
+	_brake_lbl = UIManager.make_label("BRAKE", 15, Color(0.90, 0.94, 0.94, 0.88))
+	_brake_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_brake_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_brake_badge.add_child(_brake_lbl)
 
 	_cal_btn = Button.new()
 	_cal_btn.text = "CALIBRATE"
-	_cal_btn.custom_minimum_size = Vector2(96, 40)
-	UIManager.style_button(_cal_btn, Color(0.06, 0.30, 0.36, 0.85), Color.WHITE, 12)
+	_cal_btn.custom_minimum_size = Vector2(114, 50)
+	UIManager.style_button(_cal_btn, Color(0.06, 0.24, 0.28, 0.86), Color.WHITE, 13)
 	_cal_btn.pressed.connect(func() -> void:
 		InputManager.request_calibration()
 		_cal_btn.text = "LEVEL..."
 	)
-	bl_hb.add_child(_cal_btn)
+	_bl_box.add_child(_cal_btn)
 
-	var bl_sp: Control = Control.new()
-	bl_sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bl_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bot_hb.add_child(bl_sp)
+	# --- 4) BOTTOM-CENTER (anchor 0.5, 1): Compact live TILT TO STEER bar ---
+	_bc_box = VBoxContainer.new()
+	_bc_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bc_box.alignment = BoxContainer.ALIGNMENT_END
+	_bc_box.add_theme_constant_override("separation", 4)
+	_safe_area.add_child(_bc_box)
+	_bc_box.anchor_left = 0.5
+	_bc_box.anchor_top = 1.0
+	_bc_box.anchor_right = 0.5
+	_bc_box.anchor_bottom = 1.0
+	_bc_box.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_bc_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_bc_box.offset_bottom = 0.0
 
-	# Bottom-Center slim live steering needle bar (shows real-time Android tilt response!)
-	var steer_vb: VBoxContainer = VBoxContainer.new()
-	steer_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	steer_vb.alignment = BoxContainer.ALIGNMENT_END
-	bot_hb.add_child(steer_vb)
+	var tilt_hint: Label = UIManager.make_label("◄ TILT PHONE TO STEER ►", 12, Color(0.92, 0.96, 0.94, 0.82))
+	tilt_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_bc_box.add_child(tilt_hint)
+
 	_steer_track = Panel.new()
 	_steer_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_steer_track.custom_minimum_size = Vector2(180, 10)
+	_steer_track.custom_minimum_size = Vector2(210, 14)
 	var track_sb: StyleBoxFlat = StyleBoxFlat.new()
-	track_sb.bg_color = Color(0.02, 0.10, 0.12, 0.68)
-	track_sb.border_color = Color(0.28, 0.92, 0.88, 0.45)
+	track_sb.bg_color = Color(0.03, 0.11, 0.12, 0.78)
+	track_sb.border_color = Color(0.75, 0.92, 0.88, 0.50)
 	track_sb.set_border_width_all(1)
-	track_sb.set_corner_radius_all(5)
+	track_sb.set_corner_radius_all(7)
 	_steer_track.add_theme_stylebox_override("panel", track_sb)
-	steer_vb.add_child(_steer_track)
+	_bc_box.add_child(_steer_track)
 
 	var center_tick: ColorRect = ColorRect.new()
 	center_tick.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	center_tick.color = Color(1.0, 1.0, 1.0, 0.42)
-	center_tick.position = Vector2(89, 1)
-	center_tick.size = Vector2(2, 8)
+	center_tick.color = Color(1.0, 1.0, 1.0, 0.65)
+	center_tick.position = Vector2(104, 1)
+	center_tick.size = Vector2(2, 12)
 	_steer_track.add_child(center_tick)
 
 	_steer_needle = ColorRect.new()
 	_steer_needle.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_steer_needle.color = UIManager.COL_TEAL
-	_steer_needle.position = Vector2(82, 1)
-	_steer_needle.size = Vector2(16, 8)
+	_steer_needle.position = Vector2(96, 2)
+	_steer_needle.size = Vector2(18, 10)
 	_steer_track.add_child(_steer_needle)
 
-	var br_sp: Control = Control.new()
-	br_sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	br_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bot_hb.add_child(br_sp)
+	# --- 5) BOTTOM-RIGHT (anchor 1, 1): Speedometer (km/h) + Nitro bar + glowing BOOST ---
+	_br_panel = PanelContainer.new()
+	_br_panel.add_theme_stylebox_override("panel", UIManager.make_panel_style(Color(0.03, 0.11, 0.12, 0.82), Color(0.24, 0.84, 0.96, 0.60), 14, 1))
+	_safe_area.add_child(_br_panel)
+	_br_panel.anchor_left = 1.0
+	_br_panel.anchor_top = 1.0
+	_br_panel.anchor_right = 1.0
+	_br_panel.anchor_bottom = 1.0
+	_br_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_br_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_br_panel.offset_right = 0.0
+	_br_panel.offset_bottom = 0.0
 
-	# Bottom-Right corner: Speedometer + Nitro bar + Boost button
-	var br_panel: PanelContainer = PanelContainer.new()
-	br_panel.add_theme_stylebox_override("panel", UIManager.make_panel_style(Color(0.02, 0.12, 0.13, 0.78), Color(0.14, 0.88, 0.96, 0.55), 14, 1))
-	bot_hb.add_child(br_panel)
 	var br_hb: HBoxContainer = HBoxContainer.new()
 	br_hb.add_theme_constant_override("separation", 12)
-	br_panel.add_child(br_hb)
-
-	var spd_vb: VBoxContainer = VBoxContainer.new()
-	spd_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	spd_vb.add_theme_constant_override("separation", 2)
-	br_hb.add_child(spd_vb)
-	_speed_lbl = UIManager.make_label("0 km/h", 24, Color.WHITE)
-	spd_vb.add_child(_speed_lbl)
-	_nitro_bar = ProgressBar.new()
-	_nitro_bar.custom_minimum_size = Vector2(130, 10)
-	_nitro_bar.show_percentage = false
-	spd_vb.add_child(_nitro_bar)
+	_br_panel.add_child(br_hb)
 
 	_nitro_btn = Button.new()
 	_nitro_btn.text = "BOOST"
-	_nitro_btn.custom_minimum_size = Vector2(76, 44)
-	UIManager.style_button(_nitro_btn, Color(0.08, 0.62, 0.88), Color.WHITE, 15)
+	_nitro_btn.custom_minimum_size = Vector2(88, 52)
+	UIManager.style_button(_nitro_btn, Color(0.06, 0.56, 0.82), Color.WHITE, 16)
 	_nitro_btn.pressed.connect(func() -> void:
 		InputManager.trigger_nitro()
 		nitro_button_pressed.emit()
 	)
 	br_hb.add_child(_nitro_btn)
+
+	var spd_vb: VBoxContainer = VBoxContainer.new()
+	spd_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	spd_vb.add_theme_constant_override("separation", 3)
+	br_hb.add_child(spd_vb)
+	_speed_lbl = UIManager.make_label("0 km/h", 26, Color.WHITE)
+	_speed_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	spd_vb.add_child(_speed_lbl)
+	_nitro_bar = ProgressBar.new()
+	_nitro_bar.custom_minimum_size = Vector2(138, 12)
+	_nitro_bar.show_percentage = false
+	spd_vb.add_child(_nitro_bar)
+
+## Exposed helper for automated 2400x1080 wide-screen layout verification in TestScene.tscn.
+func get_corner_nodes() -> Dictionary:
+	return {
+		"top_left": _tl_panel,
+		"top_right": _tr_box,
+		"bottom_left": _bl_box,
+		"bottom_center": _bc_box,
+		"bottom_right": _br_panel,
+	}
 
 func refresh_control_visibility() -> void:
 	var mode: int = int(SaveManager.get_setting("control_mode", GameConstants.ControlMode.MOTION_SENSOR))
@@ -285,15 +356,14 @@ func update_hud(delta: float, droplet_amount: float) -> void:
 	_droplet_mat.set_shader_parameter("droplet_amount", droplet_amount)
 	_droplet_mat.set_shader_parameter("anim_time", _shader_t)
 
-	# Update live bottom-center steering needle (zero heap allocations!)
 	var steer_n: float = clampf(InputManager.steer_value, -1.0, 1.0)
-	_steer_needle.position.x = 82.0 + steer_n * 76.0
+	_steer_needle.position.x = 96.0 + steer_n * 92.0
 	_steer_needle.color = UIManager.COL_GOLD if absf(steer_n) > 0.65 else UIManager.COL_TEAL
 
 	var brk: bool = InputManager.is_braking()
 	if brk != _last_braking:
 		_last_braking = brk
-		_brake_lbl.add_theme_color_override("font_color", UIManager.COL_CORAL if brk else Color(0.86, 0.92, 0.92, 0.68))
+		_brake_lbl.add_theme_color_override("font_color", UIManager.COL_CORAL if brk else Color(0.90, 0.94, 0.94, 0.88))
 
 	if _cal_flash_timer > 0.0:
 		_cal_flash_timer -= delta
@@ -325,7 +395,7 @@ func update_hud(delta: float, droplet_amount: float) -> void:
 
 	if GameState.current_biome != _last_biome:
 		_last_biome = GameState.current_biome
-		_biome_lbl.text = str(BiomeManager.get_biome_params(_last_biome)["name"])
+		_biome_lbl.text = str(BiomeManager.get_biome_params(_last_biome)["name"]).to_upper()
 
 	if GameState.run_hull != _last_hull:
 		_last_hull = GameState.run_hull

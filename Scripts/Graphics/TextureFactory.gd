@@ -1,6 +1,6 @@
 class_name TextureFactory
 extends RefCounted
-## Loads real generated seamless PBR PNG textures from res://assets/textures/
+## Loads real generated seamless PBR PNG textures + cloudy tropical sky panorama from res://assets/textures/
 ## and caches shared ShaderMaterials & StandardMaterial3Ds for SRP/Vulkan batching.
 
 static var _cache: Dictionary = {}
@@ -21,6 +21,9 @@ static func _load_tex(filename: String) -> Texture2D:
 		_cache["tex_" + filename] = tex
 	return tex
 
+static func get_sky_panorama_texture() -> Texture2D:
+	return _load_tex("amazon_sky_clouds.png")
+
 static func get_bark_material() -> StandardMaterial3D:
 	if _cache.has("bark"):
 		return _cache["bark"] as StandardMaterial3D
@@ -31,11 +34,11 @@ static func get_bark_material() -> StandardMaterial3D:
 		mat.albedo_texture = alb
 		mat.uv1_scale = Vector3(1.5, 3.0, 1.0)
 	else:
-		mat.albedo_color = Color(0.28, 0.20, 0.13)
+		mat.albedo_color = Color(0.24, 0.18, 0.12)
 	if nrm != null:
 		mat.normal_enabled = true
 		mat.normal_texture = nrm
-	mat.roughness = 0.86
+	mat.roughness = 0.88
 	_cache["bark"] = mat
 	return mat
 
@@ -43,17 +46,13 @@ static func get_temple_stone_material() -> StandardMaterial3D:
 	if _cache.has("temple"):
 		return _cache["temple"] as StandardMaterial3D
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
-	var ovr: Texture2D = _load_tex("temple_stone.png")
-	if ovr != null:
-		mat.albedo_texture = ovr
+	var rock_t: Texture2D = _load_tex("terrain_wet_rock.png")
+	if rock_t != null:
+		mat.albedo_texture = rock_t
+		mat.albedo_color = Color(0.86, 0.88, 0.78)
 	else:
-		var rock_t: Texture2D = _load_tex("terrain_wet_rock.png")
-		if rock_t != null:
-			mat.albedo_texture = rock_t
-			mat.albedo_color = Color(0.88, 0.90, 0.78)
-		else:
-			mat.albedo_color = Color(0.42, 0.44, 0.38)
-	mat.roughness = 0.78
+		mat.albedo_color = Color(0.36, 0.38, 0.34)
+	mat.roughness = 0.82
 	_cache["temple"] = mat
 	return mat
 
@@ -64,10 +63,10 @@ static func get_wood_material() -> StandardMaterial3D:
 	var plank: Texture2D = _load_tex("wood_plank_tex.png")
 	if plank != null:
 		mat.albedo_texture = plank
-		mat.albedo_color = Color(0.88, 0.74, 0.56)
+		mat.albedo_color = Color(0.82, 0.72, 0.58)
 	else:
-		mat.albedo_color = Color(0.48, 0.31, 0.17)
-	mat.roughness = 0.74
+		mat.albedo_color = Color(0.42, 0.28, 0.16)
+	mat.roughness = 0.80
 	_cache["wood"] = mat
 	return mat
 
@@ -80,8 +79,8 @@ static func get_rock_material() -> StandardMaterial3D:
 		mat.albedo_texture = rt
 		mat.uv1_scale = Vector3(1.8, 1.8, 1.8)
 	else:
-		mat.albedo_color = Color(0.32, 0.36, 0.34)
-	mat.roughness = 0.56
+		mat.albedo_color = Color(0.24, 0.28, 0.24)
+	mat.roughness = 0.52
 	_cache["rock"] = mat
 	return mat
 
@@ -99,7 +98,21 @@ static func get_foliage_material() -> ShaderMaterial:
 	var leaf_t: Texture2D = _load_tex("jungle_leaf_card.png")
 	if leaf_t != null:
 		sm.set_shader_parameter("leaf_texture", leaf_t)
+	sm.set_shader_parameter("leaf_tint", Color(0.92, 0.96, 0.86))
 	_cache["foliage_mat"] = sm
+	return sm
+
+static func get_bg_foliage_material() -> ShaderMaterial:
+	if _cache.has("bg_foliage_mat"):
+		return _cache["bg_foliage_mat"] as ShaderMaterial
+	var sm: ShaderMaterial = ShaderMaterial.new()
+	sm.shader = load("res://Shaders/jungle_foliage.gdshader") as Shader
+	var leaf_t: Texture2D = _load_tex("jungle_leaf_card.png")
+	if leaf_t != null:
+		sm.set_shader_parameter("leaf_texture", leaf_t)
+	sm.set_shader_parameter("leaf_tint", Color(0.56, 0.66, 0.52))
+	sm.set_shader_parameter("wind_strength", 0.14)
+	_cache["bg_foliage_mat"] = sm
 	return sm
 
 static func get_terrain_material() -> ShaderMaterial:
@@ -140,12 +153,15 @@ static func get_water_material(low_tier: bool) -> ShaderMaterial:
 	var na: Texture2D = _load_tex("water_normal_a.png")
 	var nb: Texture2D = _load_tex("water_normal_b.png")
 	var ft: Texture2D = _load_tex("water_foam.png")
+	var sky_t: Texture2D = _load_tex("amazon_sky_clouds.png")
 	if na != null:
 		sm.set_shader_parameter("normal_map_a", na)
 	if nb != null and not low_tier:
 		sm.set_shader_parameter("normal_map_b", nb)
 	if ft != null:
 		sm.set_shader_parameter("foam_tex", ft)
+	if sky_t != null and not low_tier:
+		sm.set_shader_parameter("sky_pano_tex", sky_t)
 	_cache[key] = sm
 	return sm
 

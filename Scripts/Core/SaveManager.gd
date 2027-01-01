@@ -57,7 +57,7 @@ func _default_data() -> Dictionary:
 			"show_fps": false,
 			"control_mode": GameConstants.ControlMode.MOTION_SENSOR,
 			"tilt_sensitivity": 1.25,
-			"tilt_deadzone": 0.04,
+			"tilt_deadzone": 0.02,
 			"invert_tilt": false,
 			"master_volume": 0.85,
 			"music_volume": 0.65,

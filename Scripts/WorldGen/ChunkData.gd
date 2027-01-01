@@ -1,6 +1,6 @@
 class_name ChunkData
 extends RefCounted
-## Pooled curved river/lake chunk descriptor with GPU-instanced MultiMesh rainforest layers.
+## Pooled curved river/lake chunk descriptor with 3-layer GPU-instanced rainforest walls.
 
 var chunk_index: int = -1
 var biome: int = GameConstants.BiomeType.TRIBUTARY
@@ -16,7 +16,9 @@ var trunk_mm: MultiMeshInstance3D
 var canopy_mm: MultiMeshInstance3D
 var fern_mm: MultiMeshInstance3D
 var boulder_mm: MultiMeshInstance3D
+var bg_wall_mm: MultiMeshInstance3D
 var extra_props: Array[Node3D] = []
+var placed_foliage_world_pts: PackedVector3Array = PackedVector3Array()
 var attached_obstacles: Array[Node3D] = []
 var attached_pickups: Array[Node3D] = []
 var initialized: bool = false

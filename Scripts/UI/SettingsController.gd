@@ -198,7 +198,7 @@ func _load_values() -> void:
 	_drs_chk.button_pressed = bool(SaveManager.get_setting("dynamic_resolution", true))
 	_haptic_chk.button_pressed = bool(SaveManager.get_setting("haptics_enabled", true))
 	_sens_slider.value = float(SaveManager.get_setting("tilt_sensitivity", 1.25))
-	_dead_slider.value = float(SaveManager.get_setting("tilt_deadzone", 0.04))
+	_dead_slider.value = float(SaveManager.get_setting("tilt_deadzone", 0.02))
 	_invert_tilt_chk.button_pressed = bool(SaveManager.get_setting("invert_tilt", false))
 	_master_slider.value = float(SaveManager.get_setting("master_volume", 0.85))
 	_music_slider.value = float(SaveManager.get_setting("music_volume", 0.65))

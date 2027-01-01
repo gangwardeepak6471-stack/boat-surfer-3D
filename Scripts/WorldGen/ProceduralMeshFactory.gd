@@ -291,13 +291,14 @@ static func build_tree_trunk_mesh() -> ArrayMesh:
 	return _offset_mesh_arrays(st.commit(), xform)
 
 static func build_canopy_cluster_mesh() -> ArrayMesh:
-	# Crossed multi-tier lush tropical frond cards (rendered via ALPHA_SCISSOR jungle_foliage.gdshader!)
+	# Wide asymmetrical multi-tier rainforest crowns (overhanging branches framing the sky!)
 	var st: SurfaceTool = SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var tiers: Array = [
-		[8.6, 5.8, 0.0],
-		[9.6, 6.4, 0.6],
-		[10.8, 5.2, 1.2],
+		[7.6, 8.2, 0.2],
+		[9.2, 9.4, 0.9],
+		[10.8, 7.6, 1.5],
+		[12.2, 6.0, 0.4],
 	]
 	for t: Array in tiers:
 		var y_base: float = float(t[0])
@@ -305,10 +306,11 @@ static func build_canopy_cluster_mesh() -> ArrayMesh:
 		var yaw_off: float = float(t[2])
 		for i: int in range(5):
 			var ang: float = yaw_off + float(i) * (TAU / 5.0)
-			var b: Basis = Basis.from_euler(Vector3(-0.78, ang, 0.0))
-			var center: Vector3 = Vector3(cos(ang) * rad * 0.34, y_base, sin(ang) * rad * 0.34)
-			var hw: float = rad * 0.42
-			var hl: float = rad * 0.56
+			var tilt: float = -0.68 - 0.14 * float(i % 2)
+			var b: Basis = Basis.from_euler(Vector3(tilt, ang, 0.0))
+			var center: Vector3 = Vector3(cos(ang) * rad * 0.36, y_base, sin(ang) * rad * 0.36)
+			var hw: float = rad * 0.46
+			var hl: float = rad * 0.58
 			var p0: Vector3 = center + b * Vector3(-hw, -hl * 0.5, 0.0)
 			var p1: Vector3 = center + b * Vector3(hw, -hl * 0.5, 0.0)
 			var p2: Vector3 = center + b * Vector3(hw, hl, 0.0)
@@ -317,14 +319,31 @@ static func build_canopy_cluster_mesh() -> ArrayMesh:
 	st.generate_normals()
 	return st.commit()
 
+static func build_bg_forest_wall_mesh() -> ArrayMesh:
+	# Massive overlapping dark-green forest silhouette clusters hiding bare hillside terrain completely!
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i: int in range(6):
+		var ang: float = float(i) * (TAU / 6.0)
+		var b: Basis = Basis.from_euler(Vector3(-0.35, ang, 0.0))
+		var hw: float = 6.8
+		var hh: float = 11.5
+		var p0: Vector3 = b * Vector3(-hw, 0.0, 0.0)
+		var p1: Vector3 = b * Vector3(hw, 0.0, 0.0)
+		var p2: Vector3 = b * Vector3(hw, hh, 0.0)
+		var p3: Vector3 = b * Vector3(-hw, hh, 0.0)
+		_quad_uv(st, p0, p1, p2, p3, Vector2(0.0, 1.0), Vector2(1.0, 1.0), Vector2(1.0, 0.0), Vector2(0.0, 0.0))
+	st.generate_normals()
+	return st.commit()
+
 static func build_fern_bush_mesh() -> ArrayMesh:
 	var st: SurfaceTool = SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i: int in range(4):
-		var ang: float = float(i) * (TAU / 4.0) + 0.3
-		var b: Basis = Basis.from_euler(Vector3(-0.32, ang, 0.0))
-		var hw: float = 2.2
-		var hh: float = 3.2
+	for i: int in range(5):
+		var ang: float = float(i) * (TAU / 5.0) + 0.25
+		var b: Basis = Basis.from_euler(Vector3(-0.38, ang, 0.0))
+		var hw: float = 2.6
+		var hh: float = 3.8
 		var p0: Vector3 = b * Vector3(-hw, 0.0, 0.0)
 		var p1: Vector3 = b * Vector3(hw, 0.0, 0.0)
 		var p2: Vector3 = b * Vector3(hw, hh, 0.0)
@@ -512,15 +531,17 @@ static func build_pickup_visual(pickup_type: int) -> Node3D:
 	match pickup_type:
 		GameConstants.PickupType.COIN:
 			var cyl: CylinderMesh = CylinderMesh.new()
-			cyl.top_radius = 0.72
-			cyl.bottom_radius = 0.72
-			cyl.height = 0.22
-			cyl.radial_segments = 16
+			cyl.top_radius = 0.52
+			cyl.bottom_radius = 0.52
+			cyl.height = 0.16
+			cyl.radial_segments = 18
 			mi.mesh = cyl
 			mi.rotation_degrees.z = 90.0
-			mat.albedo_color = Color(1.0, 0.84, 0.16)
-			mat.emission = Color(1.0, 0.68, 0.08)
-			mat.emission_energy_multiplier = 1.15
+			mat.albedo_color = Color(1.0, 0.82, 0.18)
+			mat.metallic = 0.92
+			mat.roughness = 0.16
+			mat.emission = Color(0.95, 0.65, 0.08)
+			mat.emission_energy_multiplier = 0.65
 		GameConstants.PickupType.NITRO:
 			var cyl: CylinderMesh = CylinderMesh.new()
 			cyl.top_radius = 0.48

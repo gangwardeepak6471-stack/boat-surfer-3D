@@ -19,7 +19,7 @@ func _ready() -> void:
 	_test_audio_synthesis()
 	_test_biomes_and_procedural_meshes()
 	_test_shaders_loadable()
-	_test_all_scenes_load_and_instantiate()
+	await _test_all_scenes_load_and_instantiate()
 
 	print("=== RESULT: %d passed, %d failed ===" % [passed, failed])
 	get_tree().quit(0 if failed == 0 else 1)
@@ -64,25 +64,28 @@ func _test_buoyancy_solver() -> void:
 	_assert_true(buoy.total_torque.x > 0.0, "Dipped bow receives upward restoring pitch torque")
 
 func _test_input_sensor_fusion() -> void:
-	print("[3] InputManager Android landscape gravity/accel tilt steering")
-	_assert_true(InputManager.compute_steer_from_tilt(0.01, 0.0, 1.2, 0.04) == 0.0, "Tiny tilt inside deadzone returns 0")
-	# SCREEN_LANDSCAPE: left edge down => negative Y => LEFT (< 0); right edge down => positive Y => RIGHT (> 0)
-	var left_vec: Vector3 = Vector3(9.0, -3.6, 1.2)
-	var right_vec: Vector3 = Vector3(9.0, 3.6, 1.2)
-	var s_left: float = InputManager.compute_landscape_tilt_steer(left_vec, DisplayServer.SCREEN_LANDSCAPE, 0.0, 1.0, 0.04, false)
-	var s_right: float = InputManager.compute_landscape_tilt_steer(right_vec, DisplayServer.SCREEN_LANDSCAPE, 0.0, 1.0, 0.04, false)
-	_assert_true(s_left < -0.5, "SCREEN_LANDSCAPE left tilt steers LEFT (< 0)")
-	_assert_true(s_right > 0.5, "SCREEN_LANDSCAPE right tilt steers RIGHT (> 0)")
+	print("[3] InputManager Android landscape gravity atan2 tilt steering")
+	_assert_true(InputManager.compute_steer_from_tilt(0.002, 0.0, 1.25, 0.02) == 0.0, "Tiny tilt inside 0.02 deadzone returns 0")
+	# SCREEN_LANDSCAPE: ~15 deg wrist tilt (~2.6m/s^2 Y vs ~9.45m/s^2 X) reaches ~full +/-1.0 steer!
+	var left_vec: Vector3 = Vector3(9.45, -2.65, 1.2)
+	var right_vec: Vector3 = Vector3(9.45, 2.65, 1.2)
+	var s_left: float = InputManager.compute_landscape_tilt_steer(left_vec, DisplayServer.SCREEN_LANDSCAPE, 0.0, 1.0, 0.02, false)
+	var s_right: float = InputManager.compute_landscape_tilt_steer(right_vec, DisplayServer.SCREEN_LANDSCAPE, 0.0, 1.0, 0.02, false)
+	_assert_true(s_left < -0.85, "SCREEN_LANDSCAPE 15° left tilt reaches near-full LEFT (< -0.85)")
+	_assert_true(s_right > 0.85, "SCREEN_LANDSCAPE 15° right tilt reaches near-full RIGHT (> +0.85)")
 	# SCREEN_REVERSE_LANDSCAPE: sign flips automatically so steering stays natural 180° rotated
-	var r_left: float = InputManager.compute_landscape_tilt_steer(right_vec, DisplayServer.SCREEN_REVERSE_LANDSCAPE, 0.0, 1.0, 0.04, false)
-	var r_right: float = InputManager.compute_landscape_tilt_steer(left_vec, DisplayServer.SCREEN_REVERSE_LANDSCAPE, 0.0, 1.0, 0.04, false)
-	_assert_true(r_left < -0.5 and r_right > 0.5, "SCREEN_REVERSE_LANDSCAPE flips Y sign accurately")
+	var r_left: float = InputManager.compute_landscape_tilt_steer(right_vec, DisplayServer.SCREEN_REVERSE_LANDSCAPE, 0.0, 1.0, 0.02, false)
+	var r_right: float = InputManager.compute_landscape_tilt_steer(left_vec, DisplayServer.SCREEN_REVERSE_LANDSCAPE, 0.0, 1.0, 0.02, false)
+	_assert_true(r_left < -0.85 and r_right > 0.85, "SCREEN_REVERSE_LANDSCAPE flips Y sign accurately")
 	# Invert Tilt toggle
-	var inv_s: float = InputManager.compute_landscape_tilt_steer(right_vec, DisplayServer.SCREEN_LANDSCAPE, 0.0, 1.0, 0.04, true)
-	_assert_true(inv_s < -0.5, "Invert Tilt toggle reverses steering sign")
-	_assert_true(InputManager.compute_landscape_tilt_steer(Vector3(6.0, 7.5, 0.0), DisplayServer.SCREEN_LANDSCAPE, 0.0, 1.25, 0.04, false) == 1.0, "Extreme tilt clamps to +1.0")
-	InputManager.set_neutral_angle(0.20)
-	_assert_true(InputManager.compute_landscape_tilt_steer(Vector3(9.6, 0.20 * 9.81, 0.0), DisplayServer.SCREEN_LANDSCAPE, InputManager.neutral_y_norm, 1.25, 0.04, false) == 0.0, "Calibration neutralizes holding angle")
+	var inv_s: float = InputManager.compute_landscape_tilt_steer(right_vec, DisplayServer.SCREEN_LANDSCAPE, 0.0, 1.0, 0.02, true)
+	_assert_true(inv_s < -0.85, "Invert Tilt toggle reverses steering sign")
+	_assert_true(InputManager.compute_landscape_tilt_steer(Vector3(6.0, 7.5, 0.0), DisplayServer.SCREEN_LANDSCAPE, 0.0, 1.25, 0.02, false) == 1.0, "Extreme tilt clamps to +1.0")
+	# Calibration neutralizes comfortable holding angle (e.g. 12 deg)
+	var hold_vec: Vector3 = Vector3(9.5, 2.02, 0.0)
+	var hold_deg: float = InputManager.compute_roll_angle_deg(hold_vec, DisplayServer.SCREEN_LANDSCAPE)
+	InputManager.set_neutral_angle(hold_deg)
+	_assert_true(InputManager.compute_landscape_tilt_steer(hold_vec, DisplayServer.SCREEN_LANDSCAPE, InputManager.neutral_angle_deg, 1.25, 0.02, false) == 0.0, "Calibration neutralizes holding angle")
 
 	# Continuous winding RiverPath & generated PNG textures checks
 	print("[3b] RiverPath winding S-bends, chunk continuity & PBR PNG textures")
@@ -104,7 +107,7 @@ func _test_input_sensor_fusion() -> void:
 	_assert_true(w_lake > w_trib + 10.0, "Rainforest Lake opens significantly wider than tributary")
 	var tex_names: Array[String] = [
 		"water_normal_a.png", "water_normal_b.png", "water_foam.png", "water_spray.png",
-		"jungle_leaf_card.png", "tree_bark_albedo.png", "tree_bark_normal.png",
+		"amazon_sky_clouds.png", "jungle_leaf_card.png", "tree_bark_albedo.png", "tree_bark_normal.png",
 		"terrain_grass_moss.png", "terrain_wet_rock.png", "terrain_river_mud.png",
 		"boat_hull_tex.png", "wood_plank_tex.png",
 	]
@@ -267,11 +270,40 @@ func _test_all_scenes_load_and_instantiate() -> void:
 					add_child(inst)
 					_assert_true(GameState.phase == GameConstants.RunPhase.PLAYING, "Game scene boots cleanly into PLAYING phase")
 					_assert_true(GameState.run_distance >= 0.0, "Game simulation initializes distance cleanly")
+					var gw: GameWorld = inst as GameWorld
+					if gw != null and gw.streamer != null:
+						var inside_cnt: int = gw.streamer.count_foliage_inside_river()
+						_assert_true(inside_cnt == 0, "Zero bank foliage/boulders inside river channel (violations=%d)" % inside_cnt)
 					inst.free()
 				elif sp == "res://Scenes/MainMenu.tscn" or sp == "res://Scenes/Garage.tscn" or sp == "res://Scenes/Splash.tscn":
 					add_child(inst)
 					inst.free()
 				else:
 					inst.free()
+
+	# 20:9 wide Android screen (2400x1080) HUD corner-anchoring test
+	print("[14] Wide 20:9 (2400x1080) HUD corner anchoring")
+	var sv: SubViewport = SubViewport.new()
+	sv.size = Vector2i(2400, 1080)
+	sv.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(sv)
+	var test_hud: HUDController = HUDController.new()
+	sv.add_child(test_hud)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var nodes: Dictionary = test_hud.get_corner_nodes()
+	var tl: Control = nodes["top_left"] as Control
+	var tr: Control = nodes["top_right"] as Control
+	var bl: Control = nodes["bottom_left"] as Control
+	var bc: Control = nodes["bottom_center"] as Control
+	var br: Control = nodes["bottom_right"] as Control
+	_assert_true(tl.global_position.x < 120.0 and tl.global_position.y < 120.0, "HUD Top-Left pinned near (0,0): %s" % str(tl.global_position))
+	_assert_true(tr.global_position.x > 1800.0 and tr.global_position.y < 120.0, "HUD Top-Right pinned near right edge (>1800): %s" % str(tr.global_position))
+	_assert_true(bl.global_position.x < 120.0 and bl.global_position.y > 850.0, "HUD Bottom-Left pinned near bottom-left (>850): %s" % str(bl.global_position))
+	var bc_center_x: float = bc.global_position.x + bc.size.x * 0.5
+	_assert_true(bc_center_x > 1000.0 and bc_center_x < 1400.0 and bc.global_position.y > 850.0, "HUD Bottom-Center centered near x=1200: x=%.1f y=%.1f" % [bc_center_x, bc.global_position.y])
+	_assert_true(br.global_position.x > 1800.0 and br.global_position.y > 850.0, "HUD Bottom-Right pinned near bottom-right (>1800, >850): %s" % str(br.global_position))
+	sv.free()
+
 	SaveManager.reset_save()
 	TextureFactory.clear_cache()
