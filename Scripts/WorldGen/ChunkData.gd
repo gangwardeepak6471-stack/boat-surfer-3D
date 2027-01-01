@@ -17,6 +17,7 @@ var canopy_mm: MultiMeshInstance3D
 var fern_mm: MultiMeshInstance3D
 var boulder_mm: MultiMeshInstance3D
 var bg_wall_mm: MultiMeshInstance3D
+var palm_mm: MultiMeshInstance3D
 var extra_props: Array[Node3D] = []
 var placed_foliage_world_pts: PackedVector3Array = PackedVector3Array()
 var attached_obstacles: Array[Node3D] = []

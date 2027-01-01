@@ -21,6 +21,10 @@ static func _load_tex(filename: String) -> Texture2D:
 		_cache["tex_" + filename] = tex
 	return tex
 
+static func _load_preferred(primary: String, fallback: String) -> Texture2D:
+	var t: Texture2D = _load_tex(primary)
+	return t if t != null else _load_tex(fallback)
+
 static func get_sky_panorama_texture() -> Texture2D:
 	return _load_tex("amazon_sky_clouds.png")
 
@@ -28,8 +32,8 @@ static func get_bark_material() -> StandardMaterial3D:
 	if _cache.has("bark"):
 		return _cache["bark"] as StandardMaterial3D
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
-	var alb: Texture2D = _load_tex("tree_bark_albedo.png")
-	var nrm: Texture2D = _load_tex("tree_bark_normal.png")
+	var alb: Texture2D = _load_preferred("tree_bark_albedo_cc0.jpg", "tree_bark_albedo.png")
+	var nrm: Texture2D = _load_preferred("tree_bark_normal_cc0.jpg", "tree_bark_normal.png")
 	if alb != null:
 		mat.albedo_texture = alb
 		mat.uv1_scale = Vector3(1.5, 3.0, 1.0)
@@ -46,7 +50,7 @@ static func get_temple_stone_material() -> StandardMaterial3D:
 	if _cache.has("temple"):
 		return _cache["temple"] as StandardMaterial3D
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
-	var rock_t: Texture2D = _load_tex("terrain_wet_rock.png")
+	var rock_t: Texture2D = _load_preferred("terrain_wet_rock_cc0.jpg", "terrain_wet_rock.png")
 	if rock_t != null:
 		mat.albedo_texture = rock_t
 		mat.albedo_color = Color(0.86, 0.88, 0.78)
@@ -60,10 +64,10 @@ static func get_wood_material() -> StandardMaterial3D:
 	if _cache.has("wood"):
 		return _cache["wood"] as StandardMaterial3D
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
-	var plank: Texture2D = _load_tex("wood_plank_tex.png")
+	var plank: Texture2D = _load_preferred("wood_plank_tex_cc0.jpg", "wood_plank_tex.png")
 	if plank != null:
 		mat.albedo_texture = plank
-		mat.albedo_color = Color(0.82, 0.72, 0.58)
+		mat.albedo_color = Color(0.88, 0.78, 0.64)
 	else:
 		mat.albedo_color = Color(0.42, 0.28, 0.16)
 	mat.roughness = 0.80
@@ -74,13 +78,13 @@ static func get_rock_material() -> StandardMaterial3D:
 	if _cache.has("rock"):
 		return _cache["rock"] as StandardMaterial3D
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
-	var rt: Texture2D = _load_tex("terrain_wet_rock.png")
+	var rt: Texture2D = _load_preferred("terrain_wet_rock_cc0.jpg", "terrain_wet_rock.png")
 	if rt != null:
 		mat.albedo_texture = rt
 		mat.uv1_scale = Vector3(1.8, 1.8, 1.8)
 	else:
 		mat.albedo_color = Color(0.24, 0.28, 0.24)
-	mat.roughness = 0.52
+	mat.roughness = 0.56
 	_cache["rock"] = mat
 	return mat
 
@@ -120,9 +124,9 @@ static func get_terrain_material() -> ShaderMaterial:
 		return _cache["terrain_mat"] as ShaderMaterial
 	var sm: ShaderMaterial = ShaderMaterial.new()
 	sm.shader = load("res://Shaders/pbr_terrain.gdshader") as Shader
-	var gt: Texture2D = _load_tex("terrain_grass_moss.png")
-	var rt: Texture2D = _load_tex("terrain_wet_rock.png")
-	var mt: Texture2D = _load_tex("terrain_river_mud.png")
+	var gt: Texture2D = _load_preferred("terrain_grass_moss_cc0.jpg", "terrain_grass_moss.png")
+	var rt: Texture2D = _load_preferred("terrain_wet_rock_cc0.jpg", "terrain_wet_rock.png")
+	var mt: Texture2D = _load_preferred("terrain_river_mud_cc0.jpg", "terrain_river_mud.png")
 	if gt != null:
 		sm.set_shader_parameter("grass_tex", gt)
 	if rt != null:
@@ -137,7 +141,7 @@ static func get_waterfall_material() -> ShaderMaterial:
 		return _cache["waterfall_mat"] as ShaderMaterial
 	var sm: ShaderMaterial = ShaderMaterial.new()
 	sm.shader = load("res://Shaders/waterfall.gdshader") as Shader
-	var pt: Texture2D = _load_tex("wood_plank_tex.png")
+	var pt: Texture2D = _load_preferred("wood_plank_tex.png", "wood_plank_tex_cc0.jpg")
 	if pt != null:
 		sm.set_shader_parameter("plank_tex", pt)
 	_cache["waterfall_mat"] = sm

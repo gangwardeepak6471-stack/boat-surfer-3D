@@ -122,9 +122,9 @@ func reset_for_run(start_pos: Vector3) -> void:
 	var sx: float = RiverPath.get_river_center_x(start_pos.z, GameState.mode, _get_stage_biome())
 	global_position = Vector3(sx, start_pos.y, start_pos.z)
 	rotation = Vector3(0.0, RiverPath.get_river_yaw(start_pos.z, GameState.mode, _get_stage_biome()), 0.0)
-	linear_velocity = Vector3(0.0, 0.0, -9.0)
+	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
-	forward_speed = 9.0
+	forward_speed = 0.0
 	airborne_time = 0.0
 	was_airborne = false
 	invuln_timer = 1.2
@@ -201,7 +201,7 @@ func _physics_process(delta: float) -> void:
 	if autopilot_enabled:
 		var target_err: float = (r_cx - global_position.x) * 0.14
 		current_steer = clampf(target_err + sin(wave_field.wave_time * 0.65) * 0.18, -0.55, 0.55)
-		current_throttle = 0.62
+		current_throttle = 0.55
 		current_brake = 0.0
 		nitro_active = false
 	elif GameState.phase == GameConstants.RunPhase.PLAYING:
@@ -234,14 +234,12 @@ func _physics_process(delta: float) -> void:
 	forward_speed = v_fwd
 
 	if in_water:
-		apply_central_force((r_tan * (wave_field.current_speed * 0.35) - Vector3(linear_velocity.x, 0.0, linear_velocity.z) * 0.14) * mass)
+		# Strict manual control: ZERO auto-throttle and zero forced downstream cruise!
 		if whirlpool_pull.length_squared() > 0.01:
 			apply_central_force(whirlpool_pull * mass)
 			whirlpool_pull = whirlpool_pull.move_toward(Vector3.ZERO, dt * 16.0)
 
 		var eff_throttle: float = current_throttle
-		if GameState.phase == GameConstants.RunPhase.PLAYING and current_brake <= 0.05 and eff_throttle < 0.25 and not autopilot_enabled:
-			eff_throttle = 0.28
 		if nitro_active:
 			eff_throttle = 1.0
 
@@ -250,16 +248,24 @@ func _physics_process(delta: float) -> void:
 			apply_central_force(r_tan * (accel_val * eff_throttle * (1.06 - speed_ratio * 0.34) * mass))
 			if not nitro_active and GameState.phase == GameConstants.RunPhase.PLAYING and speed_ratio > 0.55:
 				GameState.add_nitro(dt * 4.5)
+		elif current_brake <= 0.05:
+			# Natural calm hydrodynamic drag brings boat smoothly to 0 km/h idle with no touch
+			if absf(v_fwd) > 0.05:
+				apply_central_force(-r_tan * (v_fwd * 2.4 * mass))
+			else:
+				linear_velocity.x *= 0.72
+				linear_velocity.z *= 0.72
 
 		if current_brake > 0.05:
-			if v_fwd > 2.0:
-				apply_central_force(-r_tan * (acceleration * 1.52 * current_brake * mass))
+			if v_fwd > 1.2:
+				apply_central_force(-r_tan * (acceleration * 1.65 * current_brake * mass))
 				HapticManager.pulse_brake()
-			elif v_fwd > -7.5:
-				apply_central_force(-r_tan * (acceleration * 0.55 * current_brake * mass))
+			elif v_fwd > -7.0:
+				# Gentle reverse only while holding Left Half when stopped
+				apply_central_force(-r_tan * (acceleration * 0.45 * current_brake * mass))
 
-		# High lateral keel grip & crisp carving velocity so the boat responds instantaneously to tilts!
-		var steer_authority: float = clampf(0.68 + absf(v_fwd) / 14.0, 0.68, 1.48)
+		# High lateral keel grip & crisp carving response
+		var steer_authority: float = clampf(0.55 + absf(v_fwd) / 14.0, 0.55, 1.48)
 		var lateral_target: float = current_steer * (22.5 * handling * steer_authority)
 		apply_central_force(r_right * ((lateral_target - v_lat) * (7.2 * handling) * mass))
 

@@ -118,7 +118,8 @@ func spawn_splash(world_pos: Vector3, intensity: float = 1.0) -> void:
 		var gp: GPUParticles3D = node as GPUParticles3D
 		gp.restart()
 		gp.emitting = true
-	droplet_amount = clampf(droplet_amount + 0.38 * intensity, 0.0, 1.0)
+	if intensity >= 0.85:
+		droplet_amount = clampf(droplet_amount + 0.52, 0.0, 0.85)
 	_splash_timers.append({"node": node, "life": 0.65})
 
 func update_vfx(delta: float, boat_nitro: bool, rain_intensity: float, speed_ratio: float = 0.0, in_water: bool = true) -> void:

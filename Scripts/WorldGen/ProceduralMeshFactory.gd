@@ -3,26 +3,187 @@ extends RefCounted
 ## Builds sleek contoured V-hull speedboats (with boat_hull_tex.png), curved seamless river
 ## water ribbons & sculpted mossy riverbanks following RiverPath, lush leafy rainforest tree
 ## crowns/ferns/reeds for GPU MultiMeshInstance3D instancing, textured boost ramps, and beveled coins.
-## Automatically loads artist .glb overrides from res://assets/models/ if present.
+## Automatically loads and normalizes artist/CC0 .glb models from res://assets/models/ if present:
+## boat_player.glb, tree_canopy.glb, palm_tree.glb, jungle_fern.glb, river_rock.glb, wooden_ramp.glb
 
-static func _try_load_glb(model_name: String) -> Node3D:
-	var path: String = "res://assets/models/%s.glb" % model_name
-	if ResourceLoader.exists(path):
-		var scene: PackedScene = ResourceLoader.load(path) as PackedScene
-		if scene != null:
-			return scene.instantiate() as Node3D
-	return null
+static var _glb_mesh_cache: Dictionary = {}
+
+static func clear_glb_cache() -> void:
+	_glb_mesh_cache.clear()
+
+static func _normalize_glb_filename(filename: String) -> String:
+	return filename if filename.ends_with(".glb") else (filename + ".glb")
+
+static func has_glb_model(filename: String) -> bool:
+	var path: String = "res://assets/models/%s" % _normalize_glb_filename(filename)
+	return ResourceLoader.exists(path)
+
+static func _collect_mesh_instances(node: Node, parent_xf: Transform3D, out_list: Array[Dictionary]) -> void:
+	var xf: Transform3D = parent_xf * (node as Node3D).transform if node is Node3D else parent_xf
+	if node is MeshInstance3D:
+		var mi: MeshInstance3D = node as MeshInstance3D
+		if mi.mesh != null and mi.mesh.get_surface_count() > 0:
+			out_list.append({"mesh": mi.mesh, "xf": xf, "override": mi.material_override})
+	for child: Node in node.get_children():
+		_collect_mesh_instances(child, xf, out_list)
+
+static func _compute_combined_aabb(items: Array[Dictionary]) -> AABB:
+	var has_any: bool = false
+	var combined: AABB = AABB()
+	for item: Dictionary in items:
+		var m: Mesh = item["mesh"] as Mesh
+		var xf: Transform3D = item["xf"] as Transform3D
+		var local_box: AABB = m.get_aabb()
+		for cx: int in range(2):
+			for cy: int in range(2):
+				for cz: int in range(2):
+					var corner: Vector3 = local_box.position + Vector3(
+						local_box.size.x * float(cx),
+						local_box.size.y * float(cy),
+						local_box.size.z * float(cz)
+					)
+					var wp: Vector3 = xf * corner
+					if not has_any:
+						combined = AABB(wp, Vector3.ZERO)
+						has_any = true
+					else:
+						combined = combined.expand(wp)
+	return combined
+
+static func _compute_norm_scale(aabb: AABB, target_size: float, fit_mode: String) -> float:
+	var ref_dim: float = aabb.size.y
+	if fit_mode == "length":
+		ref_dim = maxf(aabb.size.z, aabb.size.x)
+	elif fit_mode == "max":
+		ref_dim = maxf(maxf(aabb.size.x, aabb.size.y), aabb.size.z)
+	return target_size / maxf(ref_dim, 0.001)
+
+static func load_glb_scene_normalized(
+	filename: String,
+	target_size: float,
+	fit_mode: String = "height",
+	ground_base_y: bool = true
+) -> Node3D:
+	var fname: String = _normalize_glb_filename(filename)
+	var path: String = "res://assets/models/%s" % fname
+	if not ResourceLoader.exists(path):
+		return null
+	var scene: PackedScene = ResourceLoader.load(path) as PackedScene
+	if scene == null:
+		return null
+	var inner: Node3D = scene.instantiate() as Node3D
+	if inner == null:
+		return null
+	var items: Array[Dictionary] = []
+	_collect_mesh_instances(inner, Transform3D.IDENTITY, items)
+	if items.is_empty():
+		inner.free()
+		return null
+	var aabb: AABB = _compute_combined_aabb(items)
+	var s: float = _compute_norm_scale(aabb, target_size, fit_mode)
+	var center: Vector3 = aabb.get_center()
+	var holder: Node3D = Node3D.new()
+	holder.name = fname.get_basename()
+	var anchor_y: float = aabb.position.y if ground_base_y else center.y
+	var pivot: Node3D = Node3D.new()
+	pivot.name = "NormPivot"
+	# Auto-align boats/ramps whose longest axis is X so nose/ramp faces along -Z forward
+	if fit_mode == "length" and aabb.size.x > aabb.size.z * 1.15:
+		pivot.rotation.y = PI * 0.5
+	inner.scale = Vector3.ONE * s
+	inner.position = Vector3(-center.x * s, -anchor_y * s, -center.z * s)
+	pivot.add_child(inner)
+	holder.add_child(pivot)
+	return holder
+
+static func extract_normalized_mesh_from_glb(
+	filename: String,
+	target_size: float,
+	fit_mode: String = "max",
+	ground_base_y: bool = true
+) -> ArrayMesh:
+	var fname: String = _normalize_glb_filename(filename)
+	var cache_key: String = "%s|%.2f|%s|%s" % [fname, target_size, fit_mode, str(ground_base_y)]
+	if _glb_mesh_cache.has(cache_key):
+		return _glb_mesh_cache[cache_key] as ArrayMesh
+	var path: String = "res://assets/models/%s" % fname
+	if not ResourceLoader.exists(path):
+		return null
+	var scene: PackedScene = ResourceLoader.load(path) as PackedScene
+	if scene == null:
+		return null
+	var inner: Node3D = scene.instantiate() as Node3D
+	if inner == null:
+		return null
+	var items: Array[Dictionary] = []
+	_collect_mesh_instances(inner, Transform3D.IDENTITY, items)
+	if items.is_empty():
+		inner.free()
+		return null
+	var aabb: AABB = _compute_combined_aabb(items)
+	var s: float = _compute_norm_scale(aabb, target_size, fit_mode)
+	var center: Vector3 = aabb.get_center()
+	var anchor_y: float = aabb.position.y if ground_base_y else center.y
+	var norm_xf: Transform3D = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * s), Vector3(-center.x * s, -anchor_y * s, -center.z * s))
+
+	var out_mesh: ArrayMesh = ArrayMesh.new()
+	var surf_out: int = 0
+	for item: Dictionary in items:
+		var src_mesh: Mesh = item["mesh"] as Mesh
+		var item_xf: Transform3D = norm_xf * (item["xf"] as Transform3D)
+		var norm_basis: Basis = item_xf.basis.orthonormalized()
+		var ov_mat: Material = item["override"] as Material
+		for si: int in range(src_mesh.get_surface_count()):
+			var arr: Array = src_mesh.surface_get_arrays(si)
+			if arr.size() <= Mesh.ARRAY_VERTEX or arr[Mesh.ARRAY_VERTEX] == null:
+				continue
+			var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX] as PackedVector3Array
+			if verts.is_empty():
+				continue
+			for vi: int in range(verts.size()):
+				verts[vi] = item_xf * verts[vi]
+			arr[Mesh.ARRAY_VERTEX] = verts
+			if arr.size() > Mesh.ARRAY_NORMAL and arr[Mesh.ARRAY_NORMAL] != null:
+				var norms: PackedVector3Array = arr[Mesh.ARRAY_NORMAL] as PackedVector3Array
+				for ni: int in range(norms.size()):
+					norms[ni] = (norm_basis * norms[ni]).normalized()
+				arr[Mesh.ARRAY_NORMAL] = norms
+			if arr.size() > Mesh.ARRAY_TANGENT and arr[Mesh.ARRAY_TANGENT] != null:
+				var tans: PackedFloat32Array = arr[Mesh.ARRAY_TANGENT] as PackedFloat32Array
+				var ti: int = 0
+				while ti + 3 < tans.size():
+					var tv: Vector3 = (norm_basis * Vector3(tans[ti], tans[ti + 1], tans[ti + 2])).normalized()
+					tans[ti] = tv.x
+					tans[ti + 1] = tv.y
+					tans[ti + 2] = tv.z
+					ti += 4
+				arr[Mesh.ARRAY_TANGENT] = tans
+			out_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+			var mat: Material = ov_mat if ov_mat != null else src_mesh.surface_get_material(si)
+			if mat != null:
+				out_mesh.surface_set_material(surf_out, mat)
+			surf_out += 1
+	inner.free()
+	if surf_out == 0:
+		return null
+	_glb_mesh_cache[cache_key] = out_mesh
+	return out_mesh
 
 static func build_boat_model(stats: Dictionary) -> Node3D:
 	var boat_id: String = str(stats.get("id", "wooden_skiff"))
-	var override_node: Node3D = _try_load_glb("boat_" + boat_id)
+	var length: float = float(stats.get("length", 4.6))
+	var override_hero: Node3D = load_glb_scene_normalized("boat_player.glb", length, "length", false)
+	if override_hero != null:
+		override_hero.position.y = 0.28
+		return override_hero
+	var override_node: Node3D = load_glb_scene_normalized("boat_" + boat_id + ".glb", length, "length", false)
 	if override_node != null:
+		override_node.position.y = 0.28
 		return override_node
 
 	var root: Node3D = Node3D.new()
 	root.name = "BoatMesh_" + boat_id
 	var style: int = int(stats.get("hull_style", 0))
-	var length: float = float(stats.get("length", 4.6))
 	var beam: float = float(stats.get("beam", 1.95))
 	var col_main: Color = stats.get("primary_color", Color(0.92, 0.34, 0.14))
 	var col_acc: Color = stats.get("accent_color", Color(0.98, 0.80, 0.22))
@@ -364,6 +525,11 @@ static func _offset_mesh_arrays(src: ArrayMesh, xform: Transform3D) -> ArrayMesh
 
 static func build_rock_obstacle() -> Node3D:
 	var root: Node3D = Node3D.new()
+	var glb_rock: Node3D = load_glb_scene_normalized("river_rock.glb", 4.6, "max", true)
+	if glb_rock != null:
+		glb_rock.position.y = -0.32
+		root.add_child(glb_rock)
+		return root
 	var mi: MeshInstance3D = MeshInstance3D.new()
 	var sph: SphereMesh = SphereMesh.new()
 	sph.radius = 2.1
@@ -419,6 +585,10 @@ static func build_whirlpool_visual() -> Node3D:
 
 static func build_ramp_visual() -> Node3D:
 	var root: Node3D = Node3D.new()
+	var glb_ramp: Node3D = load_glb_scene_normalized("wooden_ramp.glb", 9.6, "length", true)
+	if glb_ramp != null:
+		root.add_child(glb_ramp)
+		return root
 	var mi: MeshInstance3D = _box_part(Vector3(6.2, 0.45, 9.5), Vector3(0.0, 0.95, 0.0), TextureFactory.get_waterfall_material())
 	mi.rotation_degrees.x = 18.0
 	root.add_child(mi)
@@ -494,6 +664,13 @@ static func build_lush_island() -> Node3D:
 	base.position.y = -0.35
 	base.material_override = TextureFactory.get_terrain_material()
 	root.add_child(base)
+	var island_tree: Node3D = load_glb_scene_normalized("palm_tree.glb", 11.5, "height", true)
+	if island_tree == null:
+		island_tree = load_glb_scene_normalized("tree_canopy.glb", 12.5, "height", true)
+	if island_tree != null:
+		island_tree.position.y = 0.6
+		root.add_child(island_tree)
+		return root
 	var trunk_mi: MeshInstance3D = MeshInstance3D.new()
 	trunk_mi.mesh = build_tree_trunk_mesh()
 	trunk_mi.scale = Vector3(0.85, 0.85, 0.85)

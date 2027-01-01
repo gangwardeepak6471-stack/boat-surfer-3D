@@ -353,8 +353,14 @@ func _on_calibrated(_val: float) -> void:
 
 func update_hud(delta: float, droplet_amount: float) -> void:
 	_shader_t += delta
-	_droplet_mat.set_shader_parameter("droplet_amount", droplet_amount)
-	_droplet_mat.set_shader_parameter("anim_time", _shader_t)
+	var is_storm: bool = (GameState.current_weather == GameConstants.TimeOfDay.RAINFOREST_STORM)
+	var show_mist: bool = (is_storm and droplet_amount > 0.08) or droplet_amount > 0.38
+	_droplet_rect.visible = show_mist
+	if show_mist:
+		_droplet_mat.set_shader_parameter("droplet_amount", droplet_amount)
+		_droplet_mat.set_shader_parameter("anim_time", _shader_t)
+	else:
+		_droplet_mat.set_shader_parameter("droplet_amount", 0.0)
 
 	var steer_n: float = clampf(InputManager.steer_value, -1.0, 1.0)
 	_steer_needle.position.x = 96.0 + steer_n * 92.0

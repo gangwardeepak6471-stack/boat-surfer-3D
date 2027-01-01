@@ -274,6 +274,17 @@ func _test_all_scenes_load_and_instantiate() -> void:
 					if gw != null and gw.streamer != null:
 						var inside_cnt: int = gw.streamer.count_foliage_inside_river()
 						_assert_true(inside_cnt == 0, "Zero bank foliage/boulders inside river channel (violations=%d)" % inside_cnt)
+					# Verify boat stays calm idle (<1.0 km/h) with zero touch input for 2 seconds
+					if gw != null and gw.boat != null:
+						InputManager.reset_touch_state()
+						gw.boat.autopilot_enabled = false
+						GameState.set_weather(GameConstants.TimeOfDay.TROPICAL_NOON)
+						for _f: int in range(120):
+							await get_tree().physics_frame
+						var idle_kmh: float = absf(gw.boat.forward_speed) * 3.6
+						_assert_true(GameState.run_speed_kmh < 1.0 and idle_kmh < 1.0, "Zero-touch boat stays idle after 2s (hud=%.2f km/h, phys=%.2f km/h)" % [GameState.run_speed_kmh, idle_kmh])
+						var droplet_node: ColorRect = gw.hud._droplet_rect if gw.hud != null else null
+						_assert_true(droplet_node != null and not droplet_node.visible, "Screen droplets overlay strictly hidden in clear daylight")
 					inst.free()
 				elif sp == "res://Scenes/MainMenu.tscn" or sp == "res://Scenes/Garage.tscn" or sp == "res://Scenes/Splash.tscn":
 					add_child(inst)
@@ -305,5 +316,26 @@ func _test_all_scenes_load_and_instantiate() -> void:
 	_assert_true(br.global_position.x > 1800.0 and br.global_position.y > 850.0, "HUD Bottom-Right pinned near bottom-right (>1800, >850): %s" % str(br.global_position))
 	sv.free()
 
+	print("[15] CC0 3D GLB Models & 1K PBR Textures")
+	var fern_mesh: ArrayMesh = ProceduralMeshFactory.extract_normalized_mesh_from_glb("jungle_fern.glb", 2.8, "max", true)
+	var rock_mesh: ArrayMesh = ProceduralMeshFactory.extract_normalized_mesh_from_glb("river_rock.glb", 3.6, "max", true)
+	_assert_true(fern_mesh != null and fern_mesh.get_surface_count() >= 1, "Normalized jungle_fern.glb extracts valid ArrayMesh")
+	if fern_mesh != null:
+		var fa: AABB = fern_mesh.get_aabb()
+		_assert_true(absf(fa.position.y) < 0.05 and maxf(fa.size.x, maxf(fa.size.y, fa.size.z)) > 2.5, "jungle_fern.glb grounded & scaled to ~2.8m (aabb=%s)" % str(fa))
+	_assert_true(rock_mesh != null and rock_mesh.get_surface_count() >= 1, "Normalized river_rock.glb extracts valid ArrayMesh")
+	if rock_mesh != null:
+		var ra: AABB = rock_mesh.get_aabb()
+		_assert_true(absf(ra.position.y) < 0.05 and maxf(ra.size.x, maxf(ra.size.y, ra.size.z)) > 3.2, "river_rock.glb grounded & scaled to ~3.6m (aabb=%s)" % str(ra))
+	var cc0_tex_names: Array[String] = [
+		"tree_bark_albedo_cc0.jpg", "tree_bark_normal_cc0.jpg",
+		"terrain_wet_rock_cc0.jpg", "terrain_grass_moss_cc0.jpg",
+		"terrain_river_mud_cc0.jpg", "wood_plank_tex_cc0.jpg",
+	]
+	for ct: String in cc0_tex_names:
+		var ct_res: Resource = load("res://assets/textures/" + ct)
+		_assert_true(ct_res is Texture2D, "Loaded CC0 PBR texture: " + ct)
+
 	SaveManager.reset_save()
 	TextureFactory.clear_cache()
+	ProceduralMeshFactory.clear_glb_cache()

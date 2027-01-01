@@ -71,12 +71,11 @@ func sample_normal(wx: float, wz: float, eps: float = 0.35) -> Vector3:
 	return v.normalized()
 
 func sample_current_velocity(wx: float, wz: float) -> Vector3:
-	# Boats travel along -Z (upstream or downstream visually). We apply a mild flowing push
-	# toward -Z in rapids + lateral meander sway in rivers; calmer chop in open lakes.
+	# Gentle surface drift <= 0.4 m/s so idle boats rest calmly instead of auto-cruising.
 	var edge_norm: float = clampf(absf(wx) / maxf(river_half_width, 1.0), 0.0, 1.0)
 	var center_factor: float = 1.0 - edge_norm * 0.45
-	var swirl: float = sin(wz * 0.04 + wave_time * 0.35) * 0.45 * (1.0 - edge_norm)
-	return Vector3(swirl, 0.0, -current_speed * center_factor * 0.35)
+	var drift: float = clampf(current_speed * 0.08, 0.0, 0.40) * center_factor
+	return Vector3(0.0, 0.0, -drift)
 
 func get_effective_amplitude() -> float:
 	return wave_amplitude * storm_boost

@@ -9,7 +9,10 @@ const POOL_OBSTACLES: int = 44
 const POOL_PICKUPS: int = 72
 const TREES_PER_CHUNK: int = 52
 const FERNS_PER_CHUNK: int = 56
+const FERNS_GLB_MAX: int = 26
 const BOULDERS_PER_CHUNK: int = 18
+const BOULDERS_GLB_MAX: int = 6
+const PALMS_GLB_MAX: int = 18
 const BG_WALL_PER_CHUNK: int = 36
 const MIN_BANK_CLEARANCE: float = 2.2
 
@@ -27,7 +30,11 @@ var _trunk_mesh: ArrayMesh
 var _canopy_mesh: ArrayMesh
 var _fern_mesh: ArrayMesh
 var _bg_wall_mesh: ArrayMesh
-var _boulder_mesh: SphereMesh
+var _boulder_mesh: Mesh
+var _palm_mesh: ArrayMesh
+var _canopy_is_glb: bool = false
+var _fern_is_glb: bool = false
+var _boulder_is_glb: bool = false
 var _pending_queue: Array[Dictionary] = []
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _active_obstacles: Array[ObstacleController] = []
@@ -41,14 +48,38 @@ func setup(wf: WaveField, boat_ref: BoatController) -> void:
 	GraphicsManager.tier_changed.connect(_update_materials_for_tier)
 
 	_trunk_mesh = ProceduralMeshFactory.build_tree_trunk_mesh()
-	_canopy_mesh = ProceduralMeshFactory.build_canopy_cluster_mesh()
-	_fern_mesh = ProceduralMeshFactory.build_fern_bush_mesh()
+	var glb_tree: ArrayMesh = ProceduralMeshFactory.extract_normalized_mesh_from_glb("tree_canopy.glb", 15.5, "height", true)
+	if glb_tree != null:
+		_canopy_mesh = glb_tree
+		_canopy_is_glb = true
+	else:
+		_canopy_mesh = ProceduralMeshFactory.build_canopy_cluster_mesh()
+		_canopy_is_glb = false
+
+	_palm_mesh = ProceduralMeshFactory.extract_normalized_mesh_from_glb("palm_tree.glb", 12.5, "height", true)
+
+	var glb_fern: ArrayMesh = ProceduralMeshFactory.extract_normalized_mesh_from_glb("jungle_fern.glb", 2.8, "max", true)
+	if glb_fern != null:
+		_fern_mesh = glb_fern
+		_fern_is_glb = true
+	else:
+		_fern_mesh = ProceduralMeshFactory.build_fern_bush_mesh()
+		_fern_is_glb = false
+
 	_bg_wall_mesh = ProceduralMeshFactory.build_bg_forest_wall_mesh()
-	_boulder_mesh = SphereMesh.new()
-	_boulder_mesh.radius = 1.55
-	_boulder_mesh.height = 2.1
-	_boulder_mesh.radial_segments = 8
-	_boulder_mesh.rings = 5
+
+	var glb_rock: ArrayMesh = ProceduralMeshFactory.extract_normalized_mesh_from_glb("river_rock.glb", 3.6, "max", true)
+	if glb_rock != null:
+		_boulder_mesh = glb_rock
+		_boulder_is_glb = true
+	else:
+		var sph: SphereMesh = SphereMesh.new()
+		sph.radius = 1.55
+		sph.height = 2.1
+		sph.radial_segments = 8
+		sph.rings = 5
+		_boulder_mesh = sph
+		_boulder_is_glb = false
 
 	obstacle_pool = ObjectPool.new()
 	obstacle_pool.name = "ObstaclePool"
@@ -71,7 +102,7 @@ func _update_materials_for_tier(tier: int) -> void:
 		if cd.water_mesh != null:
 			cd.water_mesh.material_override = _water_mat
 
-func _make_multimesh_node(mesh_res: Mesh, mat: Material, max_count: int, node_name: String) -> MultiMeshInstance3D:
+func _make_multimesh_node(mesh_res: Mesh, mat: Material, max_count: int, node_name: String, cast_shadows: bool = true) -> MultiMeshInstance3D:
 	var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
 	mmi.name = node_name
 	var mm: MultiMesh = MultiMesh.new()
@@ -81,6 +112,8 @@ func _make_multimesh_node(mesh_res: Mesh, mat: Material, max_count: int, node_na
 	mm.visible_instance_count = 0
 	mmi.multimesh = mm
 	mmi.material_override = mat
+	if not cast_shadows:
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return mmi
 
 func _preallocate_chunks() -> void:
@@ -108,16 +141,20 @@ func _preallocate_chunks() -> void:
 		cd.right_bank.material_override = _terrain_mat
 		cd.root.add_child(cd.right_bank)
 
-		cd.trunk_mm = _make_multimesh_node(_trunk_mesh, bark_mat, TREES_PER_CHUNK, "TrunksMM")
-		cd.canopy_mm = _make_multimesh_node(_canopy_mesh, fol_mat, TREES_PER_CHUNK, "CanopiesMM")
-		cd.fern_mm = _make_multimesh_node(_fern_mesh, fol_mat, FERNS_PER_CHUNK, "FernsMM")
-		cd.boulder_mm = _make_multimesh_node(_boulder_mesh, rock_mat, BOULDERS_PER_CHUNK, "BouldersMM")
-		cd.bg_wall_mm = _make_multimesh_node(_bg_wall_mesh, bg_fol_mat, BG_WALL_PER_CHUNK, "BgForestWallMM")
+		cd.trunk_mm = _make_multimesh_node(_trunk_mesh, bark_mat, TREES_PER_CHUNK, "TrunksMM", true)
+		cd.trunk_mm.visible = not _canopy_is_glb
+		cd.canopy_mm = _make_multimesh_node(_canopy_mesh, null if _canopy_is_glb else fol_mat, TREES_PER_CHUNK, "CanopiesMM", true)
+		cd.fern_mm = _make_multimesh_node(_fern_mesh, null if _fern_is_glb else fol_mat, FERNS_GLB_MAX if _fern_is_glb else FERNS_PER_CHUNK, "FernsMM", false)
+		cd.boulder_mm = _make_multimesh_node(_boulder_mesh, null if _boulder_is_glb else rock_mat, BOULDERS_GLB_MAX if _boulder_is_glb else BOULDERS_PER_CHUNK, "BouldersMM", false)
+		cd.bg_wall_mm = _make_multimesh_node(_bg_wall_mesh, bg_fol_mat, BG_WALL_PER_CHUNK, "BgForestWallMM", false)
 		cd.root.add_child(cd.trunk_mm)
 		cd.root.add_child(cd.canopy_mm)
 		cd.root.add_child(cd.fern_mm)
 		cd.root.add_child(cd.boulder_mm)
 		cd.root.add_child(cd.bg_wall_mm)
+		if _palm_mesh != null:
+			cd.palm_mm = _make_multimesh_node(_palm_mesh, null, PALMS_GLB_MAX, "PalmsMM", true)
+			cd.root.add_child(cd.palm_mm)
 
 		var temple: Node3D = ProceduralMeshFactory.build_temple_ruin()
 		temple.visible = false
@@ -229,8 +266,10 @@ func _safe_bank_world_x(wz: float, side: float, extra_offset: float, mode: int, 
 func _populate_rainforest_multimesh(cd: ChunkData, mode: int, stage_biome: int, overhang: bool) -> void:
 	var density: float = float(GraphicsManager.get_active_budget()["foliage_density"])
 	var tree_count: int = maxi(18, int(round(float(TREES_PER_CHUNK) * density)))
-	var fern_count: int = maxi(20, int(round(float(FERNS_PER_CHUNK) * density)))
-	var boulder_count: int = maxi(6, int(round(float(BOULDERS_PER_CHUNK) * density)))
+	var fern_base: int = FERNS_GLB_MAX if _fern_is_glb else FERNS_PER_CHUNK
+	var boulder_base: int = BOULDERS_GLB_MAX if _boulder_is_glb else BOULDERS_PER_CHUNK
+	var fern_count: int = clampi(int(round(float(fern_base) * density)), 8 if _fern_is_glb else 20, fern_base)
+	var boulder_count: int = clampi(int(round(float(boulder_base) * density)), 2 if _boulder_is_glb else 6, boulder_base)
 	var wall_count: int = maxi(16, int(round(float(BG_WALL_PER_CHUNK) * density)))
 
 	cd.placed_foliage_world_pts.clear()
@@ -238,7 +277,7 @@ func _populate_rainforest_multimesh(cd: ChunkData, mode: int, stage_biome: int, 
 	# --- Layer 2: Tall wide spreading rainforest canopy trees framing sky ---
 	var tr_mm: MultiMesh = cd.trunk_mm.multimesh
 	var cn_mm: MultiMesh = cd.canopy_mm.multimesh
-	tr_mm.visible_instance_count = tree_count
+	tr_mm.visible_instance_count = 0 if _canopy_is_glb else tree_count
 	cn_mm.visible_instance_count = tree_count
 	for i: int in range(tree_count):
 		var side: float = -1.0 if (i % 2 == 0) else 1.0
@@ -253,9 +292,28 @@ func _populate_rainforest_multimesh(cd: ChunkData, mode: int, stage_biome: int, 
 		var lean: float = (-side * 0.12) if (overhang and row_band == 0) else _rng.randf_range(-0.07, 0.07)
 		var basis: Basis = Basis.from_euler(Vector3(_rng.randf_range(-0.05, 0.05), _rng.randf_range(0.0, TAU), lean)).scaled(Vector3.ONE * sc)
 		var xf: Transform3D = Transform3D(basis, Vector3(wx, ly, lz))
-		tr_mm.set_instance_transform(i, xf)
+		if not _canopy_is_glb:
+			tr_mm.set_instance_transform(i, xf)
 		cn_mm.set_instance_transform(i, xf)
 		cd.placed_foliage_world_pts.append(Vector3(wx, ly, wz))
+
+	# --- Optional drop-in palm_tree.glb layer ---
+	if cd.palm_mm != null:
+		var palm_count: int = clampi(int(round(float(PALMS_GLB_MAX) * density)), 6, PALMS_GLB_MAX)
+		var pm_mm: MultiMesh = cd.palm_mm.multimesh
+		pm_mm.visible_instance_count = palm_count
+		for p: int in range(palm_count):
+			var side: float = -1.0 if (p % 2 == 0) else 1.0
+			var tz: float = float(p) / float(maxi(palm_count, 1))
+			var wz: float = lerpf(cd.z_start, cd.z_end, tz)
+			var bank_off: float = _rng.randf_range(3.2, 9.8)
+			var wx: float = _safe_bank_world_x(wz, side, bank_off, mode, stage_biome)
+			var ly: float = 1.0 + (bank_off - 3.2) * 0.45
+			var sc: float = _rng.randf_range(0.85, 1.32)
+			var lean: float = -side * _rng.randf_range(0.06, 0.16)
+			var b: Basis = Basis.from_euler(Vector3(_rng.randf_range(-0.04, 0.04), _rng.randf_range(0.0, TAU), lean)).scaled(Vector3.ONE * sc)
+			pm_mm.set_instance_transform(p, Transform3D(b, Vector3(wx, ly, wz - cd.z_start)))
+			cd.placed_foliage_world_pts.append(Vector3(wx, ly, wz))
 
 	# --- Layer 1: Dense shoreline tropical ferns, bushes & low palms ---
 	var f_mm: MultiMesh = cd.fern_mm.multimesh
@@ -266,7 +324,7 @@ func _populate_rainforest_multimesh(cd: ChunkData, mode: int, stage_biome: int, 
 		var bank_off: float = _rng.randf_range(2.5, 11.5)
 		var wx: float = _safe_bank_world_x(wz, side, bank_off, mode, stage_biome)
 		var ly: float = 0.65 + (bank_off - 2.5) * 0.42
-		var sc: float = _rng.randf_range(0.95, 1.85)
+		var sc: float = _rng.randf_range(0.95, 1.65) if _fern_is_glb else _rng.randf_range(0.95, 1.85)
 		var b: Basis = Basis.from_euler(Vector3(0.0, _rng.randf_range(0.0, TAU), 0.0)).scaled(Vector3.ONE * sc)
 		f_mm.set_instance_transform(f, Transform3D(b, Vector3(wx, ly, wz - cd.z_start)))
 		cd.placed_foliage_world_pts.append(Vector3(wx, ly, wz))
@@ -279,10 +337,11 @@ func _populate_rainforest_multimesh(cd: ChunkData, mode: int, stage_biome: int, 
 		var wz: float = lerpf(cd.z_start, cd.z_end, _rng.randf())
 		var bank_off: float = _rng.randf_range(2.4, 4.4)
 		var wx: float = _safe_bank_world_x(wz, side, bank_off, mode, stage_biome)
-		var sc_v: Vector3 = Vector3(_rng.randf_range(0.9, 1.8), _rng.randf_range(0.55, 1.05), _rng.randf_range(0.9, 1.7))
+		var sc_v: Vector3 = Vector3.ONE * _rng.randf_range(0.85, 1.45) if _boulder_is_glb else Vector3(_rng.randf_range(0.9, 1.8), _rng.randf_range(0.55, 1.05), _rng.randf_range(0.9, 1.7))
+		var b_y: float = -0.18 if _boulder_is_glb else 0.35
 		var b: Basis = Basis.from_euler(Vector3(0.0, _rng.randf_range(0.0, TAU), 0.0)).scaled(sc_v)
-		b_mm.set_instance_transform(r, Transform3D(b, Vector3(wx, 0.35, wz - cd.z_start)))
-		cd.placed_foliage_world_pts.append(Vector3(wx, 0.35, wz))
+		b_mm.set_instance_transform(r, Transform3D(b, Vector3(wx, b_y, wz - cd.z_start)))
+		cd.placed_foliage_world_pts.append(Vector3(wx, b_y, wz))
 
 	# --- Layer 3: Towering dark-green background forest wall (hides ALL bare hills!) ---
 	var w_mm: MultiMesh = cd.bg_wall_mm.multimesh
