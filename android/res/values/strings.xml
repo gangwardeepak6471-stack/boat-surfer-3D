@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Amazon Boat Surfer</string>
+    <!-- Official Google AdMob TEST App ID. Replace with your live ca-app-pub-XXXX~YYYY ID before release. -->
+    <string name="admob_app_id">ca-app-pub-3940256099942544~3347511713</string>
+    <!-- Replace with your Google Play Games Services numeric App ID from Play Console. -->
+    <string name="play_games_app_id">000000000000</string>
+</resources>

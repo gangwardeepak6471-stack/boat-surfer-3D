@@ -1,0 +1,32 @@
+# Godot 4 generated files
+.godot/
+*.translation
+.mono/
+data_*/
+mono_crash.*.json
+
+# Exports and Android build artifacts
+export/
+builds/
+*.apk
+*.aab
+*.idsig
+android/build/
+android/plugins/*.aar
+android/.build/
+
+# Secrets & release signing (NEVER commit real keystores or credentials!)
+android/keystore.properties
+*.keystore
+*.jks
+*.p12
+.env
+.env.*
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.tmp
+*.log

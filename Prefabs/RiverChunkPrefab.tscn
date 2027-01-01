@@ -1,0 +1,9 @@
+[gd_scene format=3]
+
+[node name="RiverChunkPrefab" type="Node3D"]
+
+[node name="WaterMesh" type="MeshInstance3D" parent="."]
+
+[node name="LeftBank" type="MeshInstance3D" parent="."]
+
+[node name="RightBank" type="MeshInstance3D" parent="."]

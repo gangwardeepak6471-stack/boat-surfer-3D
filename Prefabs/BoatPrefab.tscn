@@ -1,0 +1,21 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Physics/BoatController.gd" id="1_boat"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_hull"]
+size = Vector3(1.65, 0.9, 4.0)
+
+[node name="BoatPrefab" type="RigidBody3D"]
+collision_layer = 2
+collision_mask = 21
+mass = 240.0
+continuous_cd = true
+contact_monitor = true
+max_contacts_reported = 4
+script = ExtResource("1_boat")
+
+[node name="HullCollision" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.28, 0)
+shape = SubResource("BoxShape3D_hull")
+
+[node name="HullVisual" type="Node3D" parent="."]
