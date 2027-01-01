@@ -125,16 +125,21 @@ if preset_parser.has_section("preset.0") and preset_parser.has_section("preset.0
     check(p0.get("architectures/armeabi-v7a") == "true", "preset.0 must enable armeabi-v7a")
     check(p0.get("gradle_build/min_sdk") == '"24"', "preset.0 min_sdk must be 24")
     check(p0.get("gradle_build/target_sdk") == '"35"', "preset.0 target_sdk must be 35")
+    check(p0.get("package/show_in_app_library") == "true", "preset.0 must show in app library")
+    check(p0.get("package/show_as_launcher_app") == "false", "preset.0 must not set show_as_launcher_app=true")
 if preset_parser.has_section("preset.1") and preset_parser.has_section("preset.1.options"):
     p1_name = preset_parser.get("preset.1", "name").strip('"')
     p1 = preset_parser["preset.1.options"]
     check(p1_name == "Android Debug APK", f"Unexpected preset.1 name: {p1_name}")
     check(p1.get("gradle_build/export_format") == "0", "preset.1 must export APK (export_format=0)")
     check(p1.get("gradle_build/use_gradle_build") == "false", "preset.1 must disable Gradle build for standard templates")
+    check(p1.get("gradle_build/compress_native_libraries") == "false", "preset.1 must disable compress_native_libraries without Gradle")
     check(p1.get("architectures/arm64-v8a") == "true", "preset.1 must enable arm64-v8a")
     check(p1.get("architectures/armeabi-v7a") == "true", "preset.1 must enable armeabi-v7a")
-    check(p1.get("gradle_build/min_sdk") == '"24"', "preset.1 min_sdk must be 24")
-    check(p1.get("gradle_build/target_sdk") == '"35"', "preset.1 target_sdk must be 35")
+    check(p1.get("gradle_build/min_sdk") == '""', "preset.1 min_sdk must be empty string without Gradle")
+    check(p1.get("gradle_build/target_sdk") == '""', "preset.1 target_sdk must be empty string without Gradle")
+    check(p1.get("package/show_in_app_library") == "true", "preset.1 must show in app library")
+    check(p1.get("package/show_as_launcher_app") == "false", "preset.1 must disable show_as_launcher_app without Gradle")
 if preset_parser.has_section("preset.0") and preset_parser.has_section("preset.1"):
     check(preset_parser.get("preset.0", "name") != preset_parser.get("preset.1", "name"), "Duplicate preset names in export_presets.cfg")
 
