@@ -64,14 +64,53 @@ func _test_buoyancy_solver() -> void:
 	_assert_true(buoy.total_torque.x > 0.0, "Dipped bow receives upward restoring pitch torque")
 
 func _test_input_sensor_fusion() -> void:
-	print("[3] InputManager sensor fusion & deadzone")
-	_assert_true(InputManager.compute_steer_from_tilt(0.03, 0.0, 1.2, 0.06) == 0.0, "Tiny tilt inside deadzone returns 0")
-	var pos_s: float = InputManager.compute_steer_from_tilt(0.5, 0.0, 1.2, 0.06)
-	var neg_s: float = InputManager.compute_steer_from_tilt(-0.5, 0.0, 1.2, 0.06)
-	_assert_true(pos_s > 0.2 and neg_s < -0.2, "Symmetrical right/left steering")
-	_assert_true(InputManager.compute_steer_from_tilt(2.0, 0.0, 1.5, 0.06) == 1.0, "Extreme tilt clamps to +1.0")
-	InputManager.set_neutral_angle(0.25)
-	_assert_true(InputManager.compute_steer_from_tilt(0.25, InputManager.neutral_roll_rad, 1.25, 0.06) == 0.0, "Calibration neutralizes holding angle")
+	print("[3] InputManager Android landscape gravity/accel tilt steering")
+	_assert_true(InputManager.compute_steer_from_tilt(0.01, 0.0, 1.2, 0.04) == 0.0, "Tiny tilt inside deadzone returns 0")
+	# SCREEN_LANDSCAPE: left edge down => negative Y => LEFT (< 0); right edge down => positive Y => RIGHT (> 0)
+	var left_vec: Vector3 = Vector3(9.0, -3.6, 1.2)
+	var right_vec: Vector3 = Vector3(9.0, 3.6, 1.2)
+	var s_left: float = InputManager.compute_landscape_tilt_steer(left_vec, DisplayServer.SCREEN_LANDSCAPE, 0.0, 1.0, 0.04, false)
+	var s_right: float = InputManager.compute_landscape_tilt_steer(right_vec, DisplayServer.SCREEN_LANDSCAPE, 0.0, 1.0, 0.04, false)
+	_assert_true(s_left < -0.5, "SCREEN_LANDSCAPE left tilt steers LEFT (< 0)")
+	_assert_true(s_right > 0.5, "SCREEN_LANDSCAPE right tilt steers RIGHT (> 0)")
+	# SCREEN_REVERSE_LANDSCAPE: sign flips automatically so steering stays natural 180° rotated
+	var r_left: float = InputManager.compute_landscape_tilt_steer(right_vec, DisplayServer.SCREEN_REVERSE_LANDSCAPE, 0.0, 1.0, 0.04, false)
+	var r_right: float = InputManager.compute_landscape_tilt_steer(left_vec, DisplayServer.SCREEN_REVERSE_LANDSCAPE, 0.0, 1.0, 0.04, false)
+	_assert_true(r_left < -0.5 and r_right > 0.5, "SCREEN_REVERSE_LANDSCAPE flips Y sign accurately")
+	# Invert Tilt toggle
+	var inv_s: float = InputManager.compute_landscape_tilt_steer(right_vec, DisplayServer.SCREEN_LANDSCAPE, 0.0, 1.0, 0.04, true)
+	_assert_true(inv_s < -0.5, "Invert Tilt toggle reverses steering sign")
+	_assert_true(InputManager.compute_landscape_tilt_steer(Vector3(6.0, 7.5, 0.0), DisplayServer.SCREEN_LANDSCAPE, 0.0, 1.25, 0.04, false) == 1.0, "Extreme tilt clamps to +1.0")
+	InputManager.set_neutral_angle(0.20)
+	_assert_true(InputManager.compute_landscape_tilt_steer(Vector3(9.6, 0.20 * 9.81, 0.0), DisplayServer.SCREEN_LANDSCAPE, InputManager.neutral_y_norm, 1.25, 0.04, false) == 0.0, "Calibration neutralizes holding angle")
+
+	# Continuous winding RiverPath & generated PNG textures checks
+	print("[3b] RiverPath winding S-bends, chunk continuity & PBR PNG textures")
+	_assert_true(RiverPath.get_river_center_x(0.0) == 0.0, "River starts straight at origin")
+	var xs: Array[float] = []
+	for d: int in range(80, 420, 40):
+		xs.append(RiverPath.get_river_center_x(-float(d)))
+	var min_x: float = xs.min()
+	var max_x: float = xs.max()
+	_assert_true((max_x - min_x) > 25.0, "River curves dramatically into S-bends (span=%.1fm)" % (max_x - min_x))
+	var boundary_z: float = -GameConstants.CHUNK_LENGTH * 2.0
+	var cx_left: float = RiverPath.get_river_center_x(boundary_z + 0.0001)
+	var cx_right: float = RiverPath.get_river_center_x(boundary_z - 0.0001)
+	_assert_true(absf(cx_left - cx_right) < 0.01, "Zero seam across chunk boundaries")
+	var tan_v: Vector3 = RiverPath.get_river_tangent(-140.0)
+	_assert_true(absf(tan_v.length() - 1.0) < 0.01 and tan_v.z < 0.0, "River tangent is unit-length pointing downriver")
+	var w_trib: float = RiverPath.get_river_half_width(-100.0)
+	var w_lake: float = RiverPath.get_river_half_width(-1400.0)
+	_assert_true(w_lake > w_trib + 10.0, "Rainforest Lake opens significantly wider than tributary")
+	var tex_names: Array[String] = [
+		"water_normal_a.png", "water_normal_b.png", "water_foam.png", "water_spray.png",
+		"jungle_leaf_card.png", "tree_bark_albedo.png", "tree_bark_normal.png",
+		"terrain_grass_moss.png", "terrain_wet_rock.png", "terrain_river_mud.png",
+		"boat_hull_tex.png", "wood_plank_tex.png",
+	]
+	for tn: String in tex_names:
+		var t_res: Resource = load("res://assets/textures/" + tn)
+		_assert_true(t_res is Texture2D, "Loaded PBR texture: " + tn)
 
 func _test_object_pool() -> void:
 	print("[4] ObjectPool zero-GC reuse & cap")

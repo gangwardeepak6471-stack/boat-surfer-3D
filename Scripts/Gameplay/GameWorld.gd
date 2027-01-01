@@ -179,6 +179,6 @@ func _process(delta: float) -> void:
 	wave_field.advance(dt)
 	streamer.update_world(dt, boat.global_position, env_ctrl)
 	env_ctrl.follow_target(boat.global_position, dt)
-	vfx.update_vfx(dt, boat.nitro_active, env_ctrl.current_rain_intensity)
+	vfx.update_vfx(dt, boat.nitro_active, env_ctrl.current_rain_intensity, boat.get_hull_speed_ratio(), boat.is_grounded_water)
 	camera.update_camera(dt, boat.get_hull_speed_ratio(), boat.current_steer, boat.nitro_active)
 	hud.update_hud(dt, vfx.droplet_amount)

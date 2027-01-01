@@ -1,18 +1,22 @@
 class_name ChunkData
 extends RefCounted
-## Lightweight pooled river/lake chunk descriptor (zero runtime heap churn).
+## Pooled curved river/lake chunk descriptor with GPU-instanced MultiMesh rainforest layers.
 
 var chunk_index: int = -1
 var biome: int = GameConstants.BiomeType.TRIBUTARY
-var z_center: float = 0.0
-var half_width: float = 13.5
+var z_start: float = 0.0
+var z_end: float = -GameConstants.CHUNK_LENGTH
+var z_center: float = -GameConstants.CHUNK_LENGTH * 0.5
+var half_width: float = 13.8
 var root: Node3D
 var water_mesh: MeshInstance3D
 var left_bank: MeshInstance3D
 var right_bank: MeshInstance3D
-var tree_nodes: Array[Node3D] = []
+var trunk_mm: MultiMeshInstance3D
+var canopy_mm: MultiMeshInstance3D
+var fern_mm: MultiMeshInstance3D
+var boulder_mm: MultiMeshInstance3D
 var extra_props: Array[Node3D] = []
 var attached_obstacles: Array[Node3D] = []
 var attached_pickups: Array[Node3D] = []
-var pending_jobs: int = 0
 var initialized: bool = false

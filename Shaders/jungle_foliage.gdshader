@@ -1,44 +1,37 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specular_schlick_ggx;
 
-// Opaque ALPHA_SCISSOR cutout foliage shader (eliminates transparent overdraw on mobile GPUs!)
-// Includes wind vertex sway and subtle tropical subsurface backlighting.
+// Opaque ALPHA_SCISSOR tropical foliage shader with jungle_leaf_card.png,
+// multi-shade green per-instance variation, wind sway, and bright backlit canopy glow.
 
-uniform vec3 leaf_color : source_color = vec3(0.14, 0.43, 0.16);
-uniform vec3 leaf_tip_color : source_color = vec3(0.32, 0.62, 0.20);
+uniform vec3 leaf_tint : source_color = vec3(1.0, 1.0, 1.0);
 uniform float wind_time = 0.0;
-uniform float wind_strength = 0.32;
-uniform float alpha_scissor : hint_range(0.1, 0.9) = 0.45;
+uniform float wind_strength = 0.34;
+uniform float alpha_scissor : hint_range(0.1, 0.9) = 0.42;
 uniform sampler2D leaf_texture : source_color, filter_linear_mipmap;
-uniform bool use_texture = false;
+
+varying float v_inst_tint;
 
 void vertex() {
 	vec3 wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	float height_weight = clamp(VERTEX.y * 0.25, 0.0, 1.0);
-	float sway = sin(wind_time * 1.9 + wpos.x * 0.37 + wpos.z * 0.29) * wind_strength * height_weight;
-	float flutter = cos(wind_time * 3.4 + wpos.z * 0.8 + VERTEX.x * 1.7) * (wind_strength * 0.35) * height_weight;
+	float height_weight = clamp(VERTEX.y * 0.22 + 0.25, 0.0, 1.0);
+	float sway = sin(wind_time * 1.85 + wpos.x * 0.31 + wpos.z * 0.27) * wind_strength * height_weight;
+	float flutter = cos(wind_time * 3.2 + wpos.z * 0.72 + VERTEX.x * 1.5) * (wind_strength * 0.32) * height_weight;
 	VERTEX.x += sway;
 	VERTEX.z += flutter;
+	v_inst_tint = fract(sin(dot(wpos.xz, vec2(12.9898, 78.233))) * 43758.5453);
 }
 
 void fragment() {
-	float alpha = 1.0;
-	vec3 col = mix(leaf_color, leaf_tip_color, clamp(UV.y, 0.0, 1.0));
-	if (use_texture) {
-		vec4 tex = texture(leaf_texture, UV);
-		col *= tex.rgb;
-		alpha = tex.a;
-	} else {
-		// Procedural palm frond cutout mask so foliage reads rich even without external textures
-		float mid = abs(UV.x - 0.5);
-		float taper = 1.0 - abs(UV.y - 0.5) * 1.8;
-		float serrated = 0.08 * sin(UV.y * 28.0);
-		alpha = step(mid, max(0.08, taper * 0.46 + serrated));
-	}
-	ALBEDO = col;
-	ALPHA = alpha;
+	vec4 tex = texture(leaf_texture, UV);
+	// Mix lush emerald, sunlit lime-green, and deep forest green across trees
+	vec3 shade_a = vec3(0.76, 0.96, 0.72);
+	vec3 shade_b = vec3(1.08, 1.18, 0.74);
+	vec3 var_col = mix(shade_a, shade_b, v_inst_tint);
+	ALBEDO = tex.rgb * leaf_tint * var_col;
+	ALPHA = tex.a;
 	ALPHA_SCISSOR_THRESHOLD = alpha_scissor;
-	ROUGHNESS = 0.68;
-	SPECULAR = 0.25;
-	BACKLIGHT = vec3(0.28, 0.46, 0.14);
+	ROUGHNESS = 0.62;
+	SPECULAR = 0.22;
+	BACKLIGHT = vec3(0.26, 0.56, 0.14);
 }
