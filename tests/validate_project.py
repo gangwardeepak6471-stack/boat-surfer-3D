@@ -105,13 +105,38 @@ check("android.permission.INTERNET" in perms, "Missing INTERNET permission")
 metas = [el.attrib.get("{http://schemas.android.com/apk/res/android}name", "") for el in mroot.findall("./application/meta-data")]
 check("com.google.android.gms.ads.APPLICATION_ID" in metas, "Missing AdMob APPLICATION_ID meta-data")
 
-# 8) Validate export_presets.cfg (AAB, ARM64 + ARMv7, minSdk 24, targetSdk 35)
+# 8) Validate export_presets.cfg (Release AAB preset.0 + Debug APK preset.1, no duplicates)
 exp_text = (ROOT / "export_presets.cfg").read_text(encoding="utf-8")
-check('gradle_build/export_format=1' in exp_text, "export_presets.cfg must export AAB (export_format=1)")
-check('architectures/arm64-v8a=true' in exp_text, "export_presets.cfg must enable arm64-v8a")
-check('architectures/armeabi-v7a=true' in exp_text, "export_presets.cfg must enable armeabi-v7a")
-check('gradle_build/min_sdk="24"' in exp_text, "export_presets.cfg min_sdk must be 24")
-check('gradle_build/target_sdk="35"' in exp_text, "export_presets.cfg target_sdk must be 35")
+raw_sections = re.findall(r'^\[([^\]]+)\]\s*$', exp_text, re.M)
+check(len(raw_sections) == len(set(raw_sections)), f"Duplicate sections in export_presets.cfg: {raw_sections}")
+preset_parser = configparser.ConfigParser(interpolation=None)
+preset_parser.optionxform = str  # preserve case
+preset_parser.read_string(exp_text)
+
+check(preset_parser.has_section("preset.0") and preset_parser.has_section("preset.0.options"), "Missing preset.0 Release AAB section")
+check(preset_parser.has_section("preset.1") and preset_parser.has_section("preset.1.options"), "Missing preset.1 Debug APK section")
+if preset_parser.has_section("preset.0") and preset_parser.has_section("preset.0.options"):
+    p0_name = preset_parser.get("preset.0", "name").strip('"')
+    p0 = preset_parser["preset.0.options"]
+    check(p0_name == "Android Play Store (AAB)", f"Unexpected preset.0 name: {p0_name}")
+    check(p0.get("gradle_build/export_format") == "1", "preset.0 must export AAB (export_format=1)")
+    check(p0.get("gradle_build/use_gradle_build") == "true", "preset.0 must use Gradle build")
+    check(p0.get("architectures/arm64-v8a") == "true", "preset.0 must enable arm64-v8a")
+    check(p0.get("architectures/armeabi-v7a") == "true", "preset.0 must enable armeabi-v7a")
+    check(p0.get("gradle_build/min_sdk") == '"24"', "preset.0 min_sdk must be 24")
+    check(p0.get("gradle_build/target_sdk") == '"35"', "preset.0 target_sdk must be 35")
+if preset_parser.has_section("preset.1") and preset_parser.has_section("preset.1.options"):
+    p1_name = preset_parser.get("preset.1", "name").strip('"')
+    p1 = preset_parser["preset.1.options"]
+    check(p1_name == "Android Debug APK", f"Unexpected preset.1 name: {p1_name}")
+    check(p1.get("gradle_build/export_format") == "0", "preset.1 must export APK (export_format=0)")
+    check(p1.get("gradle_build/use_gradle_build") == "false", "preset.1 must disable Gradle build for standard templates")
+    check(p1.get("architectures/arm64-v8a") == "true", "preset.1 must enable arm64-v8a")
+    check(p1.get("architectures/armeabi-v7a") == "true", "preset.1 must enable armeabi-v7a")
+    check(p1.get("gradle_build/min_sdk") == '"24"', "preset.1 min_sdk must be 24")
+    check(p1.get("gradle_build/target_sdk") == '"35"', "preset.1 target_sdk must be 35")
+if preset_parser.has_section("preset.0") and preset_parser.has_section("preset.1"):
+    check(preset_parser.get("preset.0", "name") != preset_parser.get("preset.1", "name"), "Duplicate preset names in export_presets.cfg")
 
 # 9) Validate strings.xml XML parse
 ET.parse(ROOT / "android/res/values/strings.xml")
